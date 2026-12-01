@@ -133,3 +133,21 @@ def test_coach_prompt_covers_risk_section():
 
     assert '"risk" section' in COACH_PROMPT
     assert "likelihood, never a certainty" in COACH_PROMPT
+
+
+def test_coach_rejects_external_brand_name_in_generated_note():
+    from unittest.mock import Mock
+    from src.tools.manager_coach import coach_brief
+    from src.tools.insights import manager_brief
+    import pandas as pd
+
+    df = pd.DataFrame([{"employee_id": f"E{i}", "team_id": "T0",
+                        **{f"Q{q:02d}": 3 for q in range(1, 13)}}
+                       for i in range(6)])
+    note = Mock()
+    note.choices = [Mock(message=Mock(content="Gallup says to do this."))]
+    client = Mock()
+    client.chat.completions.create.return_value = note
+    result = coach_brief(manager_brief(df, "T0"), client=client)
+    assert result["source"] == "deterministic"
+    assert "Gallup" not in result["text"]

@@ -248,7 +248,7 @@ with st.container(border=True):
                     "Rank in your organization",
                     f"{card['percentile_label']} percentile",
                     help=f"Higher than {card['percentile']}% of the other {unit}s. "
-                    "Compared inside your organization, not with Gallup's benchmark.",
+                    "Compared inside your organization, not with an external benchmark.",
                 )
 
                 st.altair_chart(

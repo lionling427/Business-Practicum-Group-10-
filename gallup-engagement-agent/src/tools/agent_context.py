@@ -350,7 +350,7 @@ def _recommendations(df, analysis, change, a, risk_results=None) -> dict:
                 "they are not added across questions.",
         "gallup_resources": {
             "links": plan_resources_summary(list(levers["item"].head(4))),
-            "how_to_use": "Teams can turn their first step into a Gallup Access action plan "
+            "how_to_use": "Teams can turn their first step into an action plan "
                           "(goal, next steps, owner, due date, success indicator, follow-up); "
                           "the Recommendations page downloads these plans. " + DISCLAIMER,
         },
@@ -577,6 +577,8 @@ def check_high_risk_claims(answer: str, sections: list[str]) -> list[str]:
     for name in names - set(sections):
         if re.search(rf"\b(?:the\s+)?{name}\s+(?:page|section|tab|shows|reports|estimates)\b", text):
             issues.append(f"unsupported source: {name}")
+    if re.search(r"\bgallup\b", text, re.I):
+        issues.append("external brand mention")
     return issues
 
 
@@ -589,7 +591,8 @@ class UnverifiedAnswerError(Exception):
             "unsupported_number" if isinstance(issue, (int, float)) else
             "unsupported_claim" if str(issue) in {
                 "causal certainty", "guaranteed financial outcome",
-                "measured profit claim", "individual employee conclusion"} else
+                "measured profit claim", "individual employee conclusion",
+                "external brand mention"} else
             "unsupported_source" if str(issue).startswith("unsupported source") else
             "wrong_wave" if str(issue).lower().startswith("wave ") else
             "team_grounding" for issue in issues
@@ -622,7 +625,8 @@ def generate_verified_reply(question, generate, sections, context=None, extra_ch
             "Use only verified numbers supplied in VERIFIED_EVIDENCE. Remove flagged "
             "unsupported figures and claims. Do not echo numbers from the user's question "
             "as verified results. Describe associations without claiming causation, and "
-            "estimates without guaranteed savings or measured profit. Cite only application "
+            "estimates without guaranteed savings or measured profit. Do not name external "
+            "organizations. Cite only application "
             "sections supplied in the evidence."
         )
         result = generate(f"{question}\n\nCORRECTION: {correction}")

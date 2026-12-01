@@ -74,3 +74,14 @@ def test_verification_failure_is_non_technical():
 ])
 def test_high_risk_claims_rejected(answer):
     assert check_high_risk_claims(answer, ["financials"])
+
+
+def test_external_brand_name_is_not_accepted_in_generated_answer():
+    prompts = []
+    answers = iter(["Gallup recommends this action.", "Discuss the verified finding with your team."])
+    def generate(prompt):
+        prompts.append(prompt)
+        return result(next(answers))
+    reply = generate_verified_reply("What next?", generate, ["financials"])
+    assert "Gallup" not in reply["answer"]
+    assert len(prompts) == 2

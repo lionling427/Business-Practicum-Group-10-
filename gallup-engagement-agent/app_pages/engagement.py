@@ -87,7 +87,7 @@ with st.container(border=True):
 
     st.caption(
         f"Engaged = average answer of {VISUAL_CONFIG['engaged_threshold']:.1f} or higher "
-        "across the 12 questions (an approximation of Gallup's proprietary classification). "
+        "across the 12 questions (an approximation of an external engagement classification). "
         f"Groups under {VISUAL_CONFIG['min_group_size']} people are hidden."
     )
 

@@ -124,7 +124,7 @@ def build_team_record(df, analysis, team_id, health_report=None):
         "suggested_actions": brief["actions"],
         "conversation_questions": brief["questions"],
         "planning_window_days": 30,
-        "source": "EngagAI project-written action library and verified Manager Coach brief; not Gallup-prescribed tactics",
+        "source": "EngagAI project-written action library and verified Manager Coach brief; not externally prescribed tactics",
         "decision_limit": "These are practices to discuss and test, not proven remedies for this team.",
     }
     return {"status": "ready", "team_id": team_id, "evidence": evidence,
@@ -199,7 +199,7 @@ an individual-employee conclusion, or a promised outcome. For a plan, use the sa
 and project-curated practices in manager_coach as Manager Coach. State the focus label and item,
 identify the practices as project-curated suggestions, and invite the team to discuss and confirm
 the direction before adopting it. You may suggest a small adaptation but cannot claim it is proven
-to work, contradict the shared focus, or portray it as Gallup-prescribed. Include an owner, a
+to work, contradict the shared focus, or portray it as externally prescribed. Include an owner, a
 follow-up, and an observable measure as proposals, without fabricating a verified result.
 If the stated outcome goal lacks a tested association for this focus, say so and present
 the draft as a diagnostic engagement practice, not an outcome intervention.

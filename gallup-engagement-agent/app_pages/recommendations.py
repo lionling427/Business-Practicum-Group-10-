@@ -249,13 +249,13 @@ with st.container(border=True):
             icon=":material/download:",
         )
         st.download_button(
-            "Download action plans for Gallup Access (CSV)",
+            "Download action plans (CSV)",
             data=action_plan_rows(plans).to_csv(index=False).encode(),
-            file_name="gallup_action_plans.csv",
+            file_name="team_action_plans.csv",
             mime="text/csv",
             icon=":material/assignment:",
             help="One row per step with goal, owner, due date, success indicator and "
-            "follow-up date: the fields of a Gallup Access action plan, ready to copy in.",
+            "follow-up date: ready to copy into your planning tool.",
         )
 
 
@@ -316,7 +316,7 @@ with st.container(border=True):
 
     st.caption(plan["caution"])
 
-    with st.expander("Take it to Gallup action planning", icon=":material/assignment:"):
+    with st.expander("Action planning resources", icon=":material/assignment:"):
 
         focus_item = plan_row["start_with"] or plan_row["keep_strength"]
         team_actions = action_plan_rows(plans[plans["team_id"] == selected])

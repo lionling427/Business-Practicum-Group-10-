@@ -63,7 +63,7 @@ with st.container(border=True):
         file = st.file_uploader(
             "Strengths file (CSV)", type=["csv"], key="strengths_file",
             help="One row per person: employee_id, top1–top5 (theme names), and optionally "
-            "coached (1 = took part in strengths coaching). Export it from Gallup Access or "
+            "coached (1 = took part in strengths coaching). Export it from your strengths survey platform or "
             "enter it by hand.")
         if file is not None:
             content = file.getvalue()
@@ -234,5 +234,5 @@ with st.container(border=True):
         (st.success if pilot["status"] == "clear" and pilot["effect"] > 0 else st.info)(
             pilot["text"], icon=":material/insights:")
 
-st.caption("CliftonStrengths and its theme names are trademarks of Gallup. This app is "
-           "independent and not endorsed by Gallup.")
+st.caption("Theme names belong to their respective owners. This app is "
+           "independent.")

@@ -180,7 +180,7 @@ def test_recommendations_page_builds_plans(csv_bytes):
     _assert_clean(at, "recommendations")
     assert any("Plan for each team" in h.value for h in at.subheader)
     assert any("Start with" in m.value or "Protect what works" in m.value for m in at.markdown)
-    assert any("Take it to Gallup action planning" in e.label for e in at.expander)
+    assert any("Action planning resources" in e.label for e in at.expander)
     assert any("element-great-managing" in m.value for m in at.markdown)
 
 

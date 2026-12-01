@@ -59,7 +59,7 @@ PRIORITY_SHARE = 0.05      # flag the top 5% of teams (at least 5) as "act first
 WORKDAYS_PER_YEAR = 260
 
 # Practical actions per Q12 item. These are suggested management practices
-# written for this project; they are not Gallup's official guidance.
+# written for this project; they are written for this application, not proven remedies.
 ACTION_LIBRARY = {
     "Q01": {
         "actions": [
@@ -648,8 +648,11 @@ def manager_brief(df: pd.DataFrame, team_id: str, analysis: dict | None = None,
 def brief_markdown(brief: dict[str, Any]) -> str:
     """Deterministic manager brief (works without the AI service)."""
     f = brief["focus"]
-    lines = [f"### Team {brief['team_id']} · {brief['department']} · {brief['employees']} people",
-             f"Average Q12 score **{brief['q12_average']:.2f}** (company {brief['company_q12_average']:.2f}).", ""]
+    lines = [f"### Team {brief['team_id']} | {brief['department']} | {brief['employees']} people"]
+    if brief.get("focus_basis"):
+        lines += [f"Average Q12 score in {brief['survey_wave']}: **{brief['q12_average']:.2f}**.", ""]
+    else:
+        lines += [f"Average Q12 score **{brief['q12_average']:.2f}** (company {brief['company_q12_average']:.2f}).", ""]
     risk = brief.get("risk")
     if risk:
         lines += [f"**Risk outlook** :{risk['color']}-badge[{risk['urgency']}]", "", risk["headline"]]
@@ -660,17 +663,27 @@ def brief_markdown(brief: dict[str, Any]) -> str:
         lines += ["", f"_{risk['caution']}_", ""]
     lines += [
              f"**{brief['strengths_heading']}**"]
-    lines += [f"- {s['label']} ({s['item']}): {s['team']:.2f} vs company {s['company']:.2f}" for s in brief["strengths"]]
+    if brief.get("focus_basis"):
+        lines += [f"- {s['label']} ({s['item']}): {s['team']:.2f}"
+                  for s in brief["strengths"]]
+    else:
+        lines += [f"- {s['label']} ({s['item']}): {s['team']:.2f} vs company {s['company']:.2f}"
+                  for s in brief["strengths"]]
     linked = f", which is linked to {' and '.join(f['linked_outcomes'])} in your data" if f["linked_outcomes"] else ""
+    focus_sentence = (f"Latest-survey team score {f['team']:.2f}; selected because it has "
+                      "the lowest reportable Q12 average for this team. This is a topic "
+                      "to discuss, not a proven cause."
+                      if brief.get("focus_basis") else
+                      f"Team score {f['team']:.2f} vs company {f['company']:.2f}{linked}.")
     lines += ["", f"**This month's focus: {f['label']} ({f['item']})**",
-              f"Team score {f['team']:.2f} vs company {f['company']:.2f}{linked}.", "",
-              "**Three actions to try**"]
+               focus_sentence, "", "**Three actions to try**"]
     lines += [f"{i}. {a}" for i, a in enumerate(brief["actions"], 1)]
     lines += ["", "**Questions for a 15-minute team conversation**"]
     lines += [f"- {q}" for q in brief["questions"]]
     if brief["outcomes"]:
-        lines += ["", "**Team results vs company**"]
+        lines += ["", (f"**Team results vs selected scope in {brief['outcomes_wave']}**"
+                       if brief.get("focus_basis") else "**Team results vs company**")]
         lines += [f"- {o['label']}: {o['team']} (company {o['company']})" for o in brief["outcomes"].values()]
     lines += ["", "_These are associations in your data, not proof of cause and effect. "
-                  "Suggested actions are common management practices, not Gallup's official guidance._"]
+                  "Suggested actions are common management practices, written for this application, not proven remedies._"]
     return "\n".join(lines)

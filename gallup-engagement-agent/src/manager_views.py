@@ -9,12 +9,12 @@ import streamlit as st
 from src.auth import ALL_MY_TEAMS, MANAGER
 from src.tools.data_ingestion import Q12_ITEMS
 from src.tools.dashboard import kpi_tiles, latest_responses
-from src.tools.insights import MIN_TEAM_SIZE, ITEM_LABELS, manager_brief, brief_markdown, team_scorecard
+from src.tools.insights import ACTION_LIBRARY, MIN_TEAM_SIZE, ITEM_LABELS, manager_brief, brief_markdown, team_scorecard
 from src.tools.longitudinal import INDEX, prepare, item_change, item_change_chart, survey_waves
 from src.tools.manager_coach import coach_brief
 from src.tools.prediction import forecast_engagement, forecast_chart, explain_forecast
-from src.tools.visualization import build_overview, score_gauge_chart
-from src.tools.waves import latest_wave, wave_label
+from src.tools.visualization import HIGH_COLOR, MUTED_COLOR, build_overview, score_gauge_chart
+from src.tools.waves import latest_wave, model_wave, wave_label
 from src.ui import page_header, require_data
 
 
@@ -35,49 +35,88 @@ def scope_words(text):
 
 
 def _manager_trend_chart(trend, period_name):
-    """Manager trend on the full Q12 scale with horizontal grid lines."""
-    data = trend.assign(latest=trend["period"] == trend["period"].iloc[-1])
+    """Compact survey trend with each observed Q12 average shown above its point."""
+    data = trend.assign(latest=trend["period"] == trend["period"].iloc[-1],
+                        score_label=trend["mean"].map(lambda value: f"{value:.2f}"))
+    lo, hi = float(data["mean"].min()), float(data["mean"].max())
+    pad = max(0.1, (hi - lo) * 0.5)
     base = alt.Chart(data).encode(
         x=alt.X("period:O", title=None, sort=list(data["period"]),
                 axis=alt.Axis(labelAngle=0, labelExpr=f"'{period_name.capitalize()} ' + datum.label",
                               domain=False, ticks=False, labelFontSize=10)),
-        y=alt.Y("mean:Q", title="Average Q12 score", scale=alt.Scale(domain=[0, 5]),
-                axis=alt.Axis(values=[0, 1, 2, 3, 4, 5], grid=True,
-                              gridColor="#E6E2D8", gridWidth=0.7, domain=False)),
+        y=alt.Y("mean:Q", title=None, scale=alt.Scale(domain=[lo - pad, hi + pad]), axis=None),
         tooltip=[alt.Tooltip("period:O", title=period_name.capitalize()),
                  alt.Tooltip("mean:Q", title="Average score", format=".2f"),
                  alt.Tooltip("pct_engaged:Q", title="% engaged", format=".1f"),
                  alt.Tooltip("employees:Q", title="Employees", format=",")])
-    line = base.mark_line(color="#6D786F", strokeWidth=2)
+    area = base.mark_area(color=MUTED_COLOR, opacity=0.12, clip=True).encode(y2=alt.datum(lo - pad))
+    line = base.mark_line(color=MUTED_COLOR, strokeWidth=2)
     dots = base.mark_circle(size=70).encode(
-        color=alt.condition("datum.latest", alt.value("#2F6B3F"), alt.value("#6D786F")))
-    return (alt.layer(line, dots).properties(height=175, width="container")
+        color=alt.condition("datum.latest", alt.value(HIGH_COLOR), alt.value(MUTED_COLOR)))
+    labels = base.mark_text(align="center", baseline="bottom", dy=-10,
+                            color="#56615A", fontSize=11).encode(text="score_label:N")
+    return (alt.layer(area, line, dots, labels).properties(height=110, width="container")
             .configure_view(stroke=None))
+
+
+def _previous_wave_respondents(df):
+    """Current survey respondents also seen, or not seen, in the preceding survey."""
+    data = prepare(df)
+    if "employee_id" not in data or "wave" not in data:
+        return None
+    waves = sorted(data["wave"].dropna().unique())
+    if len(waves) < 2:
+        return None
+    previous = set(data.loc[data["wave"].eq(waves[-2]), "employee_id"].dropna())
+    current = set(data.loc[data["wave"].eq(waves[-1]), "employee_id"].dropna())
+    if not current:
+        return None
+    return len(current & previous), len(current - previous), wave_label(waves[-2])
 
 
 def overview(df):
     scope = st.session_state["selected_manager_scope"]
     values = {tile["label"]: tile["value"] for tile in kpi_tiles(df)}
-    st.write(f"For {scope.lower() if scope == ALL_MY_TEAMS else scope}, "
+    intro = (f"For {scope.lower() if scope == ALL_MY_TEAMS else scope}, "
              f"{latest_responses(df):,} respondents in {wave_label(latest_wave(df))} "
              f"have an average Q12 score of {values.get('Average Q12 score', 'unavailable')}; "
              f"{values.get('Employees engaged', 'unavailable')} are classified as engaged.")
+    overlap = _previous_wave_respondents(df)
+    if overlap is not None:
+        same, not_previous, previous_wave = overlap
+        intro += (f" Compared with {previous_wave}, {same:,} respondents answered both surveys; "
+                  f"{not_previous:,} current respondents did not answer that previous survey.")
+    st.write(intro)
+    st.html('<div style="height: 0.75rem" aria-hidden="true"></div>')
     card = build_overview(df)
-    columns = st.columns(3, gap="large")
-    with columns[0]:
-        with st.container(border=True, height=265):
-            st.caption("Average Q12 score (1-5)")
-            st.altair_chart(score_gauge_chart(card["current"]), width="stretch")
-    with columns[1]:
-        with st.container(border=True, height=265):
+    with st.container(border=True):
+        columns = st.columns(3, gap="large")
+        with columns[0]:
+            st.html('<style>.st-key-manager_overview_gauge [data-testid="stVegaLiteChart"] {margin-top: -0.35rem;}</style>')
+            with st.container(key="manager_overview_gauge"):
+                st.caption("Average Q12 score (1-5)")
+                st.altair_chart(score_gauge_chart(card["current"]), width="stretch")
+        with columns[1]:
             st.caption("Engagement across surveys in your selected scope")
+            st.html('<div style="height: 0.45rem" aria-hidden="true"></div>')
             st.altair_chart(_manager_trend_chart(card["trend"], card["period_name"]),
                             width="stretch")
-    with columns[2]:
-        with st.container(border=True, height=265):
-            st.caption("Engagement scorecard")
-            st.metric("Employees classified as engaged",
-                      values.get("Employees engaged", "Unavailable"))
+        with columns[2]:
+            st.caption("Engaged employees")
+            st.html('<div style="height: 2rem" aria-hidden="true"></div>')
+            st.metric("Engaged employees", values.get("Employees engaged", "Unavailable"),
+                      label_visibility="collapsed")
+    st.subheader("Focus", anchor=False)
+    teams = team_scorecard(df, st.session_state.get("uploaded_analysis"))
+    if len(teams) == 1:
+        team = str(teams.iloc[0]["team_id"])
+        focus = manager_coaching_brief(df, team, st.session_state.get("uploaded_analysis"))["focus"]
+        st.write(f"Suggested discussion focus: {focus['label']} ({focus['item']}), "
+                 f"the lowest reportable Q12 average ({focus['team']:.2f}) in the latest survey. "
+                 "See Act for coaching details and Predictions for observed changes.")
+    else:
+        st.write("See Act for each team's lowest reportable Q12 discussion focus and "
+                 "Predictions for observed changes.")
 
 
 def manager_q12_scores(df):
@@ -97,6 +136,39 @@ def manager_q12_scores(df):
             rows.append({"item": item, "question": f"{item} - {ITEM_LABELS.get(item, item)}",
                          "value": float(scores.mean()), "respondents": len(scores)})
     return pd.DataFrame(rows, columns=["item", "question", "value", "respondents"])
+
+
+def manager_coaching_brief(df, team_id, analysis=None):
+    """Manager-only Coach brief: lowest reportable item in this team's latest survey."""
+    brief = manager_brief(df, team_id, analysis=analysis)
+    team_df = df.loc[df["team_id"].eq(team_id)]
+    scores = manager_q12_scores(team_df)
+    if scores.empty:
+        raise ValueError("No reportable latest-survey Q12 item is available for this team.")
+    lowest = scores.sort_values(["value", "item"]).iloc[0]
+    item = lowest["item"]
+    scope_scores = manager_q12_scores(df).set_index("item")
+    brief["focus"] = {"item": item, "label": ITEM_LABELS[item],
+                      "team": round(float(lowest["value"]), 2),
+                      "company": round(float(scope_scores.loc[item, "value"]), 2),
+                      "linked_outcomes": []}
+    current = prepare(team_df)
+    if "wave" in current:
+        current = current.loc[current["wave"].eq(latest_wave(current))]
+    brief["employees"] = int(current["employee_id"].nunique()) if "employee_id" in current else len(current)
+    brief["q12_average"] = round(float(current[INDEX].mean()), 2)
+    strongest = scores.sort_values(["value", "item"], ascending=[False, True]).head(2)
+    brief["strengths"] = [{"item": row["item"], "label": ITEM_LABELS[row["item"]],
+                           "team": round(float(row["value"]), 2),
+                           "company": round(float(scope_scores.loc[row["item"], "value"]), 2)}
+                          for _, row in strongest.iterrows()]
+    brief["strengths_heading"] = "Highest-scoring questions in the latest survey"
+    brief["survey_wave"] = wave_label(latest_wave(current))
+    brief["outcomes_wave"] = wave_label(model_wave(team_df))
+    brief["focus_basis"] = "lowest reportable Q12 average in the latest survey"
+    brief["actions"] = ACTION_LIBRARY[item]["actions"]
+    brief["questions"] = ACTION_LIBRARY[item]["questions"]
+    return brief
 
 
 def _manager_q12_filter(items, action, item=None):
@@ -130,7 +202,8 @@ def _manager_q12_chart(df):
         st.session_state[f"{prefix}_all"] = False
         for code in items:
             st.session_state[f"{prefix}_item_{code}"] = False
-    title_col, filter_col, sort_col = st.columns([5, 1.2, 2], vertical_alignment="center")
+    title_col, filter_col, sort_col, _ = st.columns(
+        [5, 1, 1, 2], gap="small", vertical_alignment="center")
     title_col.caption("Average score (1-5) across your selected scope in the latest survey.")
     with filter_col.popover("Filter", width="content"):
         st.checkbox("Default", key=f"{prefix}_default",
@@ -184,56 +257,88 @@ def act(df):
     if teams.empty:
         st.info("No team meets the existing reporting requirements.")
         return
-    st.subheader("Where to start", anchor=False)
-    for team in sorted(teams.team_id.unique()):
-        brief = manager_brief(df, team, analysis=analysis)
-        focus = brief["focus"]
-        with st.container(border=True):
-            st.markdown(f"**{team} - {focus['label']} ({focus['item']})**")
-            st.write(f"Focus score: {focus['team']:.2f}; selected-scope baseline: {focus['company']:.2f}.")
-            if focus["linked_outcomes"]:
-                st.write("In the scoped analysis, this factor is associated with "
-                         + " and ".join(focus["linked_outcomes"]) + ".")
-            for action in brief["actions"]:
-                st.write(f"- {action}")
-    st.caption("Modeled associations, not proven cause and effect. Suggested actions are common management practices.")
-    selected = st.session_state["selected_manager_scope"]
-    if selected == ALL_MY_TEAMS:
-        selected = str(teams.iloc[0]["team_id"]) if len(teams) == 1 else None
-    if selected is None:
-        st.info("Select one of your teams in the sidebar to generate a coaching note.")
-    else:
-        brief = manager_brief(df, selected, analysis=analysis)
-        key = (st.session_state.get("scope_signature"), selected)
-        notes = st.session_state.setdefault("coach_notes", {})
-        note = notes.get(key)
-        if st.session_state.get("manager_coach_visibility_binding") != key:
-            st.session_state["manager_coach_visibility_binding"] = key
-            st.session_state["manager_coach_expanded"] = bool(note)
-        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-            if st.button("Generate Manager Coaching Note", key="manager_coach_write"):
-                with st.spinner("Writing from the verified team brief..."):
-                    notes[key] = coach_brief(brief)
-                note = notes[key]
-                st.session_state["manager_coach_expanded"] = True
-            expanded = st.session_state["manager_coach_expanded"]
-            if st.button("\u25B2" if expanded else "\u25BC",
-                         key="manager_coach_toggle",
-                         help="Collapse coaching note" if expanded else "Expand coaching note",
-                         disabled=not bool(note)):
-                st.session_state["manager_coach_expanded"] = not expanded
-        if note and st.session_state["manager_coach_expanded"]:
-            if note["source"] == "ai":
-                ai, verified = st.tabs(["AI coaching note", "Verified brief"])
-                with ai:
-                    st.markdown(scope_words(note["text"]))
-                    st.caption("Written by AI from the verified brief; every number was checked against it.")
-                with verified:
+    with st.container(border=True):
+        st.subheader("Where to start", anchor=False)
+        for team in sorted(teams.team_id.unique()):
+            brief = manager_coaching_brief(df, team, analysis=analysis)
+            focus = brief["focus"]
+            with st.container():
+                st.markdown(f"**{team} - {focus['label']} ({focus['item']})**")
+                st.write(f"Latest-survey Q12 average: {focus['team']:.2f}. "
+                         "This is the team's lowest reportable question; it is a discussion starting point.")
+                if focus["linked_outcomes"]:
+                    st.write("In the scoped analysis, this factor is associated with "
+                             + " and ".join(focus["linked_outcomes"]) + ".")
+                for action in brief["actions"]:
+                    st.write(f"- {action}")
+        st.caption("Suggested practices are discussion starting points, not proven remedies.")
+    with st.container(border=True):
+        st.subheader("What changed", anchor=False)
+        st.write(manager_largest_decline(df))
+    with st.container(border=True):
+        selected = st.session_state["selected_manager_scope"]
+        if selected == ALL_MY_TEAMS:
+            selected = str(teams.iloc[0]["team_id"]) if len(teams) == 1 else None
+        if selected is None:
+            st.info("Select one of your teams in the sidebar to generate a coaching note.")
+        else:
+            brief = manager_coaching_brief(df, selected, analysis=analysis)
+            key = (st.session_state.get("scope_signature"), selected)
+            notes = st.session_state.setdefault("coach_notes", {})
+            note = notes.get(key)
+            if st.session_state.get("manager_coach_visibility_binding") != key:
+                st.session_state["manager_coach_visibility_binding"] = key
+                st.session_state["manager_coach_expanded"] = bool(note)
+            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+                if st.button("Generate Manager Coaching Note", key="manager_coach_write"):
+                    with st.spinner("Writing from the verified team brief..."):
+                        notes[key] = coach_brief(brief)
+                    note = notes[key]
+                    st.session_state["manager_coach_expanded"] = True
+                expanded = st.session_state["manager_coach_expanded"]
+                if st.button("\u25B2" if expanded else "\u25BC",
+                             key="manager_coach_toggle",
+                             help="Collapse coaching note" if expanded else "Expand coaching note",
+                             disabled=not bool(note)):
+                    st.session_state["manager_coach_expanded"] = not expanded
+            if note and st.session_state["manager_coach_expanded"]:
+                if note["source"] == "ai":
+                    ai, verified = st.tabs(["AI coaching note", "Verified brief"])
+                    with ai:
+                        st.markdown(scope_words(note["text"]))
+                        st.caption("Written by AI from the verified brief; every number was checked against it.")
+                    with verified:
+                        st.markdown(scope_words(brief_markdown(brief)))
+                else:
                     st.markdown(scope_words(brief_markdown(brief)))
-            else:
-                st.markdown(scope_words(brief_markdown(brief)))
-                st.caption("Showing the verified brief instead. AI coaching is unavailable or could not be verified.")
-    _manager_q12_chart(df)
+                    reason = note.get("reason") or "The AI-written version was unavailable."
+                    st.caption(f"Verified coaching brief from the application. {reason}")
+    with st.container(border=True):
+        _manager_q12_chart(df)
+
+
+def manager_largest_decline(df):
+    """Read the same latest-two-wave Everyone result as Manager Predictions."""
+    waves = survey_waves(df)
+    if len(waves) < 2:
+        return "At least two survey waves are needed to describe Q12 changes. See Predictions for details."
+    table = manager_change_table(df, waves[-2], waves[-1], same_employees=False)
+    if table.empty:
+        return ("The latest two waves do not have enough reportable Q12 answers for this comparison. "
+                "See Predictions for details.")
+    declines = table.loc[table["Change (points)"].lt(0)].sort_values(
+        ["Change (points)", "Question"])
+    if declines.empty:
+        return (f"No reportable Q12 average declined from {wave_label(waves[-2])} "
+                f"to {wave_label(waves[-1])}. See Predictions for the full comparison.")
+    row = declines.iloc[0]
+    certainty = ("This decline passed the statistical check."
+                 if row["Status"] == "Passed: fell"
+                 else "This observed decline is statistically uncertain.")
+    return (f"Largest observed decline from {wave_label(waves[-2])} to "
+            f"{wave_label(waves[-1])}: {row['Question']} fell "
+            f"{abs(row['Change (points)']):.2f} points (Everyone who answered). "
+            f"{certainty} See Predictions for the full Everyone and Same people comparisons.")
 
 
 def manager_change_interpretation(everyone, same, before, after, available):
@@ -399,6 +504,6 @@ def render(entry):
         if entry["title"] == "Trust":
             trust()
         else:
-            {"Overview": overview, "Act": act, "Predictions & Risk": predictions, "Tools": tools}[entry["title"]](df)
+            {"Overview": overview, "Act": act, "Predictions": predictions, "Tools": tools}[entry["title"]](df)
     except (ValueError, KeyError):
         st.info("This analysis is unavailable for the selected teams and survey history.")

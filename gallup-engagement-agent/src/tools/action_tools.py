@@ -38,8 +38,8 @@ from .insights import ACTION_LIBRARY, ITEM_LABELS
 # PROCESS 2 – CONFIGURATION
 
 RESOURCE_FILE = Path(__file__).resolve().parents[2] / "config" / "gallup_resources.json"
-DISCLAIMER = ("External links to Gallup's public resources. This app is independent and "
-              "not endorsed by Gallup.")
+DISCLAIMER = ("External learning links are provided for reference. This app is independent "
+              "and does not endorse an external provider.")
 # (when, days from the plan start) – matches the Recommendations timeline.
 PLAN_STEPS = [("Weeks 1–2", 14), ("Weeks 3–6", 42), ("Week 8", 56)]
 FOLLOW_UP_DAYS = 90
@@ -61,16 +61,16 @@ def element_resource(item: str) -> dict[str, str] | None:
     if not entry:
         return None
     return {**entry, "kind": "Element guide",
-            "why": f"Gallup on {ITEM_LABELS.get(item, item)}: why it matters and how managers move it."}
+            "why": f"External guide on {ITEM_LABELS.get(item, item)}: why it matters and how managers move it."}
 
 
 def action_planning_links() -> list[dict[str, str]]:
     res = load_resources()
     links = [{**r, "kind": "Action planning"} for r in res["action_planning"]]
     if res.get("gallup_access_url"):
-        links.insert(0, {"title": "Open Gallup Access (your organization)",
+        links.insert(0, {"title": "Open your planning platform",
                          "url": res["gallup_access_url"], "kind": "Action planning",
-                         "why": "Create this plan for the team in Gallup Access."})
+                         "why": "Create this plan in your planning platform."})
     return links
 
 
@@ -150,7 +150,7 @@ def all_links() -> list[dict[str, Any]]:
     res = load_resources()
     links = res["action_planning"] + res["manager_learning"] + list(res["elements"].values())
     if res.get("gallup_access_url"):
-        links.append({"title": "Gallup Access", "url": res["gallup_access_url"]})
+        links.append({"title": "Planning platform", "url": res["gallup_access_url"]})
     return links
 
 

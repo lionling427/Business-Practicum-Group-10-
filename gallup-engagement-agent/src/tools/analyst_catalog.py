@@ -518,7 +518,7 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                                "questions": brief["questions"], "goal": args.get("goal"),
                                "comparison_population": "authorized manager scope" if ctx.role == MANAGER else "company"},
                        rule="Manager Coach focus and project-written ACTION_LIBRARY",
-                       caveat="Discuss and test these practices; they are not proven remedies or Gallup-prescribed. Manager baselines use only authorized teams.",
+                       caveat="Discuss and test these practices; they are not proven remedies or externally prescribed. Manager baselines use only authorized teams.",
                        source="Manager Coach", evidence_type="suggested practice")
     if operation == "strengths":
         if ctx.role == MANAGER:

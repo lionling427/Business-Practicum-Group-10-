@@ -116,7 +116,7 @@ def test_manager_upload_scope_and_missing_manager():
     at = _login_manager("M000004")
     assert not at.exception
     assert {page["page_name"] for page in at._registered_pages.values()} == {
-        "Overview", "Act", "Predictions & Risk", "Trust", "Tools"}
+        "Overview", "Act", "Predictions", "Trust", "Tools"}
     at.file_uploader(key="data_file").upload("teams.csv", _survey(), "text/csv").run()
     assert not at.exception
     assert at.session_state["authorized_team_ids"] == ("T0",)

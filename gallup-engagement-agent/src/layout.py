@@ -115,7 +115,7 @@ MANAGER_NAVIGATION = {
     "My teams": [
         {"title": "Overview", "icon": ":material/dashboard:", "default": True},
         {"title": "Act", "icon": ":material/target:"},
-        {"title": "Predictions & Risk", "icon": ":material/online_prediction:"},
+        {"title": "Predictions", "icon": ":material/online_prediction:"},
         {"title": "Trust", "icon": ":material/verified:"},
         {"title": "Tools", "icon": ":material/build:"},
     ],

@@ -145,7 +145,7 @@ with st.sidebar:
     )
 
     st.caption(
-        "Engagement intelligence for leaders: Gallup Q12 and business outcomes"
+        "Engagement intelligence for leaders: Q12 and business outcomes"
     )
 
     uploaded_file = st.file_uploader(
@@ -323,7 +323,7 @@ with st.sidebar:
 
         st.markdown(
             "This AI agent helps HR and business leaders understand how "
-            "Gallup Q12 engagement factors relate to **voluntary turnover**, "
+            "Q12 engagement factors relate to **voluntary turnover**, "
             "**absenteeism** and **performance**.\n\n"
             "1. Statistical models calculate the evidence.\n"
             "2. Data-health and robustness checks validate it.\n"

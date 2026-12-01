@@ -931,12 +931,10 @@ STRICT RULES:
     factor's avoided leavers or absence days, its yearly value and its
     priority label, quoted exactly. Never add values across factors.
 
-44. When recommending what to do, you may point to Gallup resources from
-    recommendations.gallup_resources: the element guide for the question,
-    action planning help, or manager learning. Use only the titles and URLs
-    given there, written as markdown links; never invent a link. Say the
-    Recommendations page can download each team's action plan for Gallup
-    Access. Do not imply this app is made or endorsed by Gallup.
+44. When recommending what to do, you may point to external learning resources
+from recommendations.gallup_resources. Use only titles and URLs supplied in
+verified evidence; never invent a link. The Recommendations page can download
+team action plans. Do not name an external organization in your answer.
 
 45. If VERIFIED_EVIDENCE lists outcomes excluded by the data-health checks,
     do not give any figure, trend, cost or recommendation for those outcomes.

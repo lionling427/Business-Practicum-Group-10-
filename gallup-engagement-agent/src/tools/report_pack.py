@@ -51,7 +51,7 @@ SECTIONS = ["Bottom line", "What drives results", "What it is worth",
             "How sure we are"]
 DISCLAIMER = ("Built from your survey and HR data with fixed statistical methods. Results are "
               "associations, not proof of cause; money figures use the cost assumptions shown. "
-              "Gallup and Q12 are trademarks of Gallup; this report is not endorsed by Gallup.")
+              "This report is independent and uses the displayed assumptions.")
 
 
 def _plain(text: str) -> str:
