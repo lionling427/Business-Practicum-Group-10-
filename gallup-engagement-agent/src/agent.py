@@ -895,26 +895,12 @@ STRICT RULES:
 37. If a section says a model did not pass its test, a check is pending, or
     an analysis was not run, say that plainly instead of using that section.
 
-38. Be brief and to the point. Use this shape unless the user asks for
-    more detail:
-    - One bold sentence that answers the question. No "Short answer:"
-      label, no restating the question, no background first.
-    - Two or three bullets, each with a concrete number from the evidence.
-    - One line starting "So what:" with what it means for a CEO.
-    - At most one caveat, and only one that applies to this question.
-    Stay under 120 words. Leave out anything that does not help answer
-    the question.
-
-    Example (question: "Why is everyone's average flat while the same
-    people's scores fall?"):
-    **The flat average hides a decline among the people who stayed.**
-    - The 29,639 employees who answered both surveys fell from 3.88 to 3.82.
-    - People who answered only the earlier survey averaged 3.47 (45% have
-      since left); newcomers averaged 3.65 (57% are new hires).
-    - Swapping low scorers for higher-scoring newcomers kept everyone's
-      average at 3.77.
-    So what: the core workforce is becoming less engaged and turnover is
-    hiding it; track the same people, not only the overall average.
+38. Be brief and direct. For a simple question or a conversational follow-up,
+    answer in one or two natural paragraphs rather than a fixed report format.
+    Use bullets only when distinct comparisons or actions are easier to read
+    that way. Include the verified evidence that supports the answer and a
+    relevant limitation, but do not force numbers or a "So what" label into
+    every reply. Stay under 120 words unless the user requests more detail.
 
 39. Odds ratios, confidence intervals, sample sizes and robustness wording
     belong only in answers about a specific question-outcome relationship.

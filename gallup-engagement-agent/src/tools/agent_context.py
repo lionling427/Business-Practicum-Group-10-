@@ -229,9 +229,8 @@ def _teams(df, analysis, change, a, risk_results=None) -> dict:
                 + f"; focus question {r['focus_label']}"
                 + ("; priority team" if r["priority"] else "") + ".")
 
-    return {
+    result = {
         "teams_reported": int(len(watch)),
-        "priority_teams": int(watch["priority"].sum()),
         "high_turnover_risk_teams": int((watch["turnover_risk"] == "High").sum()),
         "high_absence_risk_teams": int((watch["absence_risk"] == "High").sum()),
         "risk_model_test_result": models,
@@ -239,6 +238,11 @@ def _teams(df, analysis, change, a, risk_results=None) -> dict:
         "how_urgency_is_ranked": "Priority flag first, then high or elevated predicted risk.",
         "risk_model_checks": "see predictions.team_risk_model_checks",
     }
+    if analysis is None:
+        result["priority_status"] = "Unavailable until the observed-outcome analysis runs."
+    else:
+        result["priority_teams"] = int(watch["priority"].sum())
+    return result
 
 
 def _predictions(df, analysis, change, a, risk_results=None) -> dict:
@@ -436,8 +440,12 @@ def build_context(df: pd.DataFrame, analysis: dict | None = None,
     be built is replaced by a short note instead of failing the whole answer."""
     a = assumptions or Assumptions(headcount=len(analysis_frame(df)))
     wanted = sections or list(BUILDERS)
-    from .data_ingestion import detect_capabilities
-    has_outcomes = bool(detect_capabilities(df)["outcomes"])
+    model_data = analysis_frame(df)
+    has_outcomes = any(
+        column in model_data and pd.to_numeric(model_data[column], errors="coerce").notna().any()
+        for column in ("left_voluntarily_12m", "unplanned_absence_days_6m",
+                       "performance_rating")
+    )
     needs_risk = {"teams", "recommendations", "predictions"} & set(wanted)
     risk_results = _risk_results(df, analysis) if needs_risk and has_outcomes else None
     context: dict[str, Any] = {"model_survey": wave_label(model_wave(df))}
@@ -575,6 +583,19 @@ def check_high_risk_claims(answer: str, sections: list[str]) -> list[str]:
 class UnverifiedAnswerError(Exception):
     """A generated answer failed both bounded verification attempts."""
 
+    def __init__(self, issues=()):
+        # Retain categories only; never store rejected response text or figures.
+        self.issue_codes = tuple(sorted({
+            "unsupported_number" if isinstance(issue, (int, float)) else
+            "unsupported_claim" if str(issue) in {
+                "causal certainty", "guaranteed financial outcome",
+                "measured profit claim", "individual employee conclusion"} else
+            "unsupported_source" if str(issue).startswith("unsupported source") else
+            "wrong_wave" if str(issue).lower().startswith("wave ") else
+            "team_grounding" for issue in issues
+        }))
+        super().__init__("Generated answer did not pass verification")
+
 
 def public_answer_failure(error):
     if isinstance(error, UnverifiedAnswerError):
@@ -582,7 +603,7 @@ def public_answer_failure(error):
     return "AI explanation is temporarily unavailable. Your verified dashboard results remain available."
 
 
-def generate_verified_reply(question, generate, sections, context=None):
+def generate_verified_reply(question, generate, sections, context=None, extra_checks=None):
     """Generate, check, and make at most one corrective generation attempt."""
     def issues_for(result):
         if result.get("blocked"):
@@ -592,7 +613,8 @@ def generate_verified_reply(question, generate, sections, context=None):
         available = sections or result.get("sections", [])
         return (check_numbers(answer, evidence)
                 + check_high_risk_claims(answer, available)
-                + (wrong_waves(answer, question) if context else []))
+                + (wrong_waves(answer, question) if context else [])
+                + (extra_checks(answer) if extra_checks else []))
 
     result = generate(question)
     if issues_for(result):
@@ -604,6 +626,7 @@ def generate_verified_reply(question, generate, sections, context=None):
             "sections supplied in the evidence."
         )
         result = generate(f"{question}\n\nCORRECTION: {correction}")
-        if issues_for(result):
-            raise UnverifiedAnswerError
+        final_issues = issues_for(result)
+        if final_issues:
+            raise UnverifiedAnswerError(final_issues)
     return result

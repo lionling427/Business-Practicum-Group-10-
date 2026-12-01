@@ -1,6 +1,7 @@
 # PROCESS 1 – IMPORTS
 
 import streamlit as st
+import pandas as pd
 
 from src.tools.action_tools import (
     DISCLAIMER,
@@ -9,6 +10,8 @@ from src.tools.action_tools import (
     resources_for,
 )
 from src.tools.analytics import analyze_dataframe
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
 from src.tools.insights import ITEM_LABELS
 from src.tools.longitudinal import analyze_change, survey_waves
 from src.tools.prediction import TARGETS, team_risk
@@ -68,7 +71,16 @@ if change_analysis is None and len(survey_waves(df)) >= 2:
         except ValueError:
             change_analysis = None          # single-survey evidence only
 
-levers = productivity_levers(df, analysis, change_analysis)
+levers_result = execute(AnalystContext(
+    df=df, analysis=analysis, change=change_analysis,
+    assumptions=st.session_state.get("assumptions") or Assumptions(),
+    user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report")),
+    "recommendation_levers", {})
+levers = pd.DataFrame(levers_result["rows"])
 
 if levers.empty:
     st.info(
@@ -88,6 +100,10 @@ for outcome, (column, _) in TARGETS.items():
             pass
 
 plans = team_plans(df, levers, risk_results)
+if plans.empty:
+    st.info("No team has enough reportable performance and Q12 item responses for a team plan.",
+            icon=":material/info:")
+    st.stop()
 summary = company_summary(plans, levers)
 
 

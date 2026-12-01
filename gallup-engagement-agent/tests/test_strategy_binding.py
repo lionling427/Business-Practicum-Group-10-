@@ -32,7 +32,7 @@ class FakeStreamlit:
         self.markdown_parts.append(value)
 
 
-def render_summary(factor, count, value=2_400_000):
+def render_summary(factor, count, value=2_400_000, start_availability=None):
     """Execute only the actual top-of-page presentation block with controlled inputs."""
     tree = ast.parse(PAGE.read_text(encoding="utf-8"))
     start = next(i for i, node in enumerate(tree.body)
@@ -48,7 +48,7 @@ def render_summary(factor, count, value=2_400_000):
     st = FakeStreamlit()
     frame = pd.DataFrame([{"label": factor, "yearly_value": value}]) if factor else pd.DataFrame()
     teams = pd.DataFrame({"why": ["High turnover risk · Highest extra cost"] * count})
-    story = {"start_here": teams,
+    story = {"start_here": teams, "start_availability": start_availability,
              "headline": "If nothing changes, about 120 people are likely to leave next year.",
              "chapters": {"predict": {"points": []}}}
     ns = {"factors": frame, "story": story, "c": "$", "st": st,
@@ -74,6 +74,13 @@ def test_one_team_and_missing_factor():
     assert "No verified factor" in missing
     assert "No cross-signal teams" in missing
     assert "No verified company-wide factor" in explanation
+
+
+def test_unassessable_combined_team_rule_is_not_described_as_zero_matches():
+    summary, explanation = render_summary(None, 0, start_availability="unassessable")
+    assert "cannot be assessed" in summary
+    assert "cannot be assessed" in explanation
+    assert "no team currently appears" not in explanation.lower()
 
 
 def test_more_qualifying_teams_are_capped():

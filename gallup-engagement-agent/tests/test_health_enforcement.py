@@ -135,6 +135,9 @@ def test_required_controls_are_added_to_models(data):
 def _upload(frame, name="file.csv"):
     at = AppTest.from_file(APP, default_timeout=180)
     at.run()
+    at.text_input[0].set_value("executive")
+    at.text_input[1].set_value("EngagAI-Exec-2026")
+    at.button[0].click().run()
     at.file_uploader(key="data_file").upload(name, frame.to_csv(index=False).encode(), "text/csv").run()
     return at
 

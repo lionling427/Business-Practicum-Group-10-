@@ -414,6 +414,13 @@ def team_scorecard(df: pd.DataFrame, analysis: dict | None = None) -> pd.DataFra
             agg[outcome] = (info["column"], "mean")
     teams = data.groupby("team_id").agg(**agg).reset_index()
     teams = teams[teams["employees"] >= MIN_TEAM_SIZE].copy()
+    item_counts = data.groupby("team_id")[items].count()
+    for item in items:
+        reportable = teams["team_id"].map(item_counts[item]).fillna(0).ge(MIN_TEAM_SIZE)
+        teams.loc[~reportable, item] = np.nan
+    teams = teams.loc[teams[items].notna().any(axis=1)].copy()
+    if teams.empty:
+        return teams
     teams["q12_average"] = teams[items].mean(axis=1)
 
     company = data[items].mean()
@@ -424,21 +431,33 @@ def team_scorecard(df: pd.DataFrame, analysis: dict | None = None) -> pd.DataFra
     teams["focus_gap"] = gaps.min(axis=1)
 
     cut = {i: teams[i].quantile(0.25) for i in focus_pool}
-    low_on_focus = teams.apply(lambda r: r[r["focus_item"]] <= cut[r["focus_item"]], axis=1)
+    low_on_focus = teams.apply(lambda r: bool(pd.notna(r["focus_item"]) and
+                                             pd.notna(cut.get(r["focus_item"])) and
+                                             r[r["focus_item"]] <= cut[r["focus_item"]]), axis=1)
+    teams["company_focus_score"] = teams["focus_item"].map(company)
+    teams["focus_quartile_cutoff"] = teams["focus_item"].map(cut)
+    teams["low_on_focus"] = low_on_focus
 
     # Priority score: how far below the company on the focus item, plus how much
     # worse turnover / absence are (all in standard-deviation units).
     score = -teams["focus_gap"] / (teams[focus_pool].std().mean() or 1)
     worse = pd.Series(False, index=teams.index)
     for outcome in ["turnover", "absence"]:
+        teams[f"company_{outcome}"] = np.nan
+        teams[f"worse_{outcome}"] = False
         if outcome in teams.columns:
-            excess = teams[outcome] - _rate(data, outcome)
+            company_rate = _rate(data, outcome)
+            excess = teams[outcome] - company_rate
+            teams[f"company_{outcome}"] = company_rate
+            teams[f"worse_{outcome}"] = excess > 0
             worse |= excess > 0
             score = score + excess.clip(lower=0) / (teams[outcome].std() or 1)
     teams["meets_priority_rules"] = low_on_focus & worse
     teams["priority_score"] = score.where(teams["meets_priority_rules"], np.nan)
     n_flag = max(5, int(round(len(teams) * PRIORITY_SHARE)))
-    flagged = teams["priority_score"].nlargest(n_flag).index
+    eligible = teams.loc[teams["meets_priority_rules"] & np.isfinite(teams["priority_score"]),
+                         "priority_score"]
+    flagged = eligible.nlargest(n_flag).index
     teams["priority"] = teams.index.isin(flagged)
     teams["focus_label"] = teams["focus_item"].map(ITEM_LABELS)
     return (teams.sort_values(["priority", "priority_score", "focus_gap"],

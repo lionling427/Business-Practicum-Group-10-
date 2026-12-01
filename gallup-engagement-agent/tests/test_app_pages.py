@@ -11,6 +11,14 @@ from src.agent import DEFAULT_DATASET, PROJECT_ROOT
 
 APP = str(PROJECT_ROOT / "app.py")
 
+
+def _sign_in(at):
+    at.run()
+    at.text_input[0].set_value("executive")
+    at.text_input[1].set_value("EngagAI-Exec-2026")
+    at.button[0].click().run()
+    return at
+
 PAGES = [
     "app_pages/overview.py",
     "app_pages/ceo_brief.py",
@@ -52,7 +60,7 @@ def csv_bytes():
 def _app_with_upload(csv_bytes):
 
     at = AppTest.from_file(APP, default_timeout=180)
-    at.run()
+    _sign_in(at)
     at.file_uploader(key="data_file").upload("dev.csv", csv_bytes, "text/csv").run()
 
     return at
@@ -72,7 +80,7 @@ def _assert_clean(at, page):
 def test_pages_without_data_show_empty_state(page):
 
     at = AppTest.from_file(APP, default_timeout=60)
-    at.run()
+    _sign_in(at)
     at.switch_page(page).run()
 
     assert not at.exception, [e.value for e in at.exception]
@@ -133,7 +141,7 @@ def test_dates_without_wave_column_get_waves(csv_bytes):
     no_wave = pd.read_csv(__import__("io").BytesIO(csv_bytes)).drop(columns=["wave"])
 
     at = AppTest.from_file(APP, default_timeout=180)
-    at.run()
+    _sign_in(at)
     at.file_uploader(key="data_file").upload(
         "dates.csv", no_wave.to_csv(index=False).encode(), "text/csv"
     ).run()
@@ -196,7 +204,7 @@ FIVE_YEAR_FILE = __import__("pathlib").Path.home() / "Downloads" / "gallup_q12_s
 def test_pages_with_five_year_file(page):
 
     at = AppTest.from_file(APP, default_timeout=240)
-    at.run()
+    _sign_in(at)
     at.file_uploader(key="data_file").upload(
         "gallup_q12_survey_5yr.csv", FIVE_YEAR_FILE.read_bytes(), "text/csv"
     ).run()

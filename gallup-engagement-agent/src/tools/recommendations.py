@@ -112,10 +112,21 @@ def team_plans(df: pd.DataFrame, levers: pd.DataFrame,
         agg["department"] = ("department", lambda s: s.mode().iat[0])
     teams = data.groupby("team_id").agg(**agg).reset_index()
     teams = teams[teams["people"] >= MIN_TEAM_SIZE].copy()
+    counts = data.groupby("team_id")[[*items, PERFORMANCE]].count()
+    teams = teams.loc[teams["team_id"].map(counts[PERFORMANCE]).fillna(0)
+                      .ge(MIN_TEAM_SIZE)].copy()
+    for item in items:
+        reportable = teams["team_id"].map(counts[item]).fillna(0).ge(MIN_TEAM_SIZE)
+        teams.loc[~reportable, item] = np.nan
     company = data[items].mean()
+    for item in items:
+        if data[item].count() < MIN_TEAM_SIZE:
+            company[item] = np.nan
     company_performance = float(data[PERFORMANCE].mean())
 
     strength = dict(zip(levers["item"], levers["points_per_point"]))
+    usable_items = [item for item in strength if item in teams and pd.notna(company[item])]
+    teams = teams.loc[teams[usable_items].notna().any(axis=1)].copy() if usable_items else teams.iloc[:0].copy()
     evidence = dict(zip(levers["item"], levers["evidence"]))
     source = dict(zip(levers["item"], levers["source"]))
 
@@ -153,6 +164,11 @@ def team_plans(df: pd.DataFrame, levers: pd.DataFrame,
             "high_risk": " & ".join(high_risk.get(t["team_id"], [])),
         })
 
+    if not rows:
+        return pd.DataFrame(columns=["team_id", "department", "people", "q12_average",
+                                     "performance", "company_performance", "start_with",
+                                     "then", "keep_strength", "team_score", "company_score",
+                                     "estimated_gain", "evidence", "source", "high_risk", "tier"])
     plans = pd.DataFrame(rows).sort_values("estimated_gain", ascending=False)
     has_gap = plans["estimated_gain"] > 0
     cutoff = plans.loc[has_gap, "estimated_gain"].quantile(1 - TOP_SHARE) if has_gap.any() else np.inf
@@ -281,6 +297,9 @@ def team_gap_chart(plan: pd.Series, df: pd.DataFrame, levers: pd.DataFrame) -> a
     team = data[data["team_id"] == plan["team_id"]]
     rows = []
     for item in levers["item"]:
+        if (pd.to_numeric(team[item], errors="coerce").count() < MIN_TEAM_SIZE or
+                pd.to_numeric(data[item], errors="coerce").count() < MIN_TEAM_SIZE):
+            continue
         rows.append({"name": f"{item} · {ITEM_LABELS.get(item, item)}",
                      "team": float(team[item].mean()), "company": float(data[item].mean()),
                      "start": item == plan["start_with"]})

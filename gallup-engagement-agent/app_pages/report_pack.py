@@ -4,6 +4,7 @@ import streamlit as st
 
 from src.tools.financial import Assumptions
 from src.tools.insights import analysis_frame
+from src.tools.analyst_catalog import AnalystContext, execute, revalidate_result
 from src.tools.report_pack import (
     SECTIONS,
     Branding,
@@ -56,10 +57,25 @@ branding = Branding(company=company.strip() or "Your organization", color=color,
                     prepared_by=prepared_by.strip() or "People Analytics")
 assumptions = (st.session_state.get("assumptions")
                or Assumptions(headcount=len(analysis_frame(df))))
-audit = (st.session_state.get("audit_result") or {}).get("audit")
+stored_audit = st.session_state.get("audit_result") or {}
+audit_key = (st.session_state.get("upload_signature"), id(analysis), repr(assumptions))
+audit = stored_audit.get("audit") if stored_audit.get("key") == audit_key else None
+current_traps = trap_checks(df)
+deck_context = AnalystContext(
+    df=df, analysis=analysis, change=st.session_state.get("change_analysis"),
+    assumptions=assumptions, user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report"), traps=current_traps)
+financial_result = execute(deck_context, "financial_scenario", {})
 
-slides = build_pack(df, analysis, assumptions, trap_checks(df),
-                    st.session_state.get("change_analysis"), audit, sections or [])
+slides = build_pack(df, analysis, assumptions, current_traps,
+                    st.session_state.get("change_analysis"), audit, sections or [],
+                    financial_result=financial_result)
+if not revalidate_result(deck_context, financial_result):
+    st.info("The financial result changed. Reopen the Board deck to rebuild it from current results.")
+    st.stop()
 
 
 # PROCESS 4 – PREVIEW

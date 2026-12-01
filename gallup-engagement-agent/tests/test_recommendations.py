@@ -74,6 +74,21 @@ def test_no_levers_without_evidence(data):
     assert productivity_levers(data, None, None).empty
 
 
+def test_sparse_team_item_cannot_drive_a_reported_plan(data):
+    sparse = data.copy()
+    team = sparse["team_id"].iloc[0]
+    latest = sparse["wave"].max() if "wave" in sparse else None
+    selected = sparse["team_id"].eq(team)
+    if latest is not None:
+        selected &= sparse["wave"].eq(latest)
+    indices = sparse.index[selected]
+    sparse.loc[indices[4:], "Q04"] = float("nan")
+    only_lever = pd.DataFrame([{"item": "Q04", "points_per_point": 0.1,
+                                "evidence": "Good", "source": "Company-wide model"}])
+    plans = team_plans(sparse, only_lever)
+    assert team not in set(plans["team_id"])
+
+
 def test_cross_sectional_only_uses_checked_findings(data, evidence):
 
     analysis, _ = evidence

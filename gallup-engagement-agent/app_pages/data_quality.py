@@ -2,12 +2,15 @@
 
 import streamlit as st
 
+from src.tools.analyst_catalog import AnalystContext, execute
+
 from src.tools.data_health import (
     column_guide,
     headline_numbers,
     wave_coverage,
 )
 from src.tools.health_check import required_adjustments
+from src.tools.financial import Assumptions
 from src.tools.survival import demo_person_month
 from src.tools.ts_readiness import readiness
 from src.ui import (
@@ -65,7 +68,15 @@ STEP_STATUS = {"PASS": ":green[:material/check_circle:]",
 
 if report is not None:
 
-    summary = report["summary"]
+    health_result = execute(AnalystContext(
+        df=df, analysis=st.session_state.get("uploaded_analysis"), change=None,
+        assumptions=st.session_state.get("assumptions") or Assumptions(),
+        user_id=st.session_state.get("user_id", ""),
+        role=st.session_state.get("role", ""),
+        upload_signature=st.session_state.get("upload_signature", ""),
+        scope_signature=st.session_state.get("scope_signature", ""),
+        health_report=report), "data_health", {})
+    summary = health_result["values"]["summary"]
     blocked = summary["blocked_outcomes"]
     adjustments = required_adjustments(report)
 

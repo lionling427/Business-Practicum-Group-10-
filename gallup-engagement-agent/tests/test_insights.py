@@ -8,6 +8,7 @@ from src.tools.analytics import analyze_dataframe
 from src.tools.waves import model_sample
 from src.tools.insights import (
     MIN_TEAM_SIZE,
+    PRIORITY_SHARE,
     analysis_frame,
     brief_markdown,
     dollar_impact,
@@ -121,6 +122,39 @@ def test_team_scorecard_respects_privacy_and_flags(scorecard):
 
     assert len(flagged) >= 1
     assert flagged["meets_priority_rules"].all()
+
+
+def _priority_fixture(n_teams, n_qualifying, outcomes=True):
+    rows = []
+    for team in range(n_teams):
+        for person in range(MIN_TEAM_SIZE):
+            row = {"team_id": f"T{team:03d}", "employee_id": f"E{team:03d}-{person}",
+                   "wave": 1, "responded": 1,
+                   **{f"Q{i:02d}": 1 if i == 1 and team < n_qualifying else
+                      5 if i == 1 else 3 for i in range(1, 13)}}
+            if outcomes:
+                row["left_voluntarily_12m"] = int(team < n_qualifying)
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.parametrize("teams,qualifiers,outcomes,expected", [
+    (12, 0, False, 0),
+    (12, 2, True, 2),
+    (40, 10, True, 5),
+])
+def test_priority_cap_selects_only_valid_qualifiers(teams, qualifiers, outcomes, expected):
+    scorecard = team_scorecard(_priority_fixture(teams, qualifiers, outcomes))
+    cap = max(5, round(teams * PRIORITY_SHARE))
+    assert int(scorecard["meets_priority_rules"].sum()) == qualifiers
+    assert int(scorecard["priority"].sum()) == expected == min(qualifiers, cap)
+    assert scorecard.loc[scorecard["priority"], "meets_priority_rules"].all()
+    assert scorecard.loc[scorecard["priority"], "priority_score"].notna().all()
+    if qualifiers > cap:
+        selected = scorecard.loc[scorecard["priority"], "priority_score"]
+        not_selected = scorecard.loc[scorecard["meets_priority_rules"] & ~scorecard["priority"],
+                                     "priority_score"]
+        assert selected.min() >= not_selected.max()
 
 
 def test_manager_brief_and_markdown(data, analysis, scorecard):

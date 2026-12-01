@@ -101,11 +101,13 @@ def current_costs(df: pd.DataFrame, a: Assumptions) -> dict[str, Any]:
     n = len(data)
     scale = a.scale(n)
     out: dict[str, Any] = {"sample": n, "headcount": a._headcount(n)}
-    if TURNOVER in data.columns:
-        leavers = float(data[TURNOVER].mean()) * n * scale
+    turnover = pd.to_numeric(data[TURNOVER], errors="coerce") if TURNOVER in data else pd.Series(dtype=float)
+    absence = pd.to_numeric(data[ABSENCE], errors="coerce") if ABSENCE in data else pd.Series(dtype=float)
+    if turnover.notna().any():
+        leavers = float(turnover.mean()) * n * scale
         out.update(leavers=leavers, turnover_cost=leavers * a.cost_per_leaver)
-    if ABSENCE in data.columns:
-        days = float(data[ABSENCE].mean()) * 2 * n * scale      # 6-month window -> year
+    if absence.notna().any():
+        days = float(absence.mean()) * 2 * n * scale      # 6-month window -> year
         out.update(absence_days=days, absence_cost=days * a.day_cost)
     out["total_cost"] = out.get("turnover_cost", 0.0) + out.get("absence_cost", 0.0)
     return out

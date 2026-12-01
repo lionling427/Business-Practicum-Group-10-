@@ -7,6 +7,7 @@ import re
 import streamlit as st
 
 from src.tools.action_story import MAX_START_TEAMS, build_action_story, for_screen
+from src.tools.analyst_catalog import AnalystContext, execute
 from src.tools.ceo_brief import brief_for_screen, build_ceo_brief
 from src.tools.dashboard import driver_rows
 from src.tools.financial import Assumptions, current_costs, md, money
@@ -22,7 +23,6 @@ from src.tools.priorities import (
     PRIORITY_COLORS,
     PRIORITY_MEANING,
     PRIORITY_ORDER,
-    factor_value,
     recommended_program,
 )
 from src.ui import (
@@ -73,6 +73,7 @@ factors = pd.DataFrame()
 priority_teams = pd.DataFrame()
 program = None
 ranking = pd.DataFrame()
+factor_result = None
 NO_LINK = "No verified link"
 NOT_PRICED = "Linked, not priced"
 
@@ -148,7 +149,15 @@ if analysis is not None:
         worth["label"] = worth["value"].map(lambda v: money(v, c))
 
     # 3. Where to act: factor priorities, and priority teams per department.
-    all_factors = factor_value(df, analysis, assumptions, traps)
+    factor_result = execute(AnalystContext(
+        df=df, analysis=analysis, change=st.session_state.get("change_analysis"),
+        assumptions=assumptions, user_id=st.session_state.get("user_id", ""),
+        role=st.session_state.get("role", ""),
+        upload_signature=st.session_state.get("upload_signature", ""),
+        scope_signature=st.session_state.get("scope_signature", ""),
+        health_report=st.session_state.get("health_report"), traps=traps),
+        "financial_scenario", {})
+    all_factors = pd.DataFrame(factor_result["rows"])
     factors = all_factors[all_factors["yearly_value"] > 0] if not all_factors.empty \
         else all_factors
 
@@ -200,9 +209,13 @@ start_count = len(story["start_here"])
 team_word = "team" if start_count == 1 else "teams"
 factor_recommendation = (f'Company-wide: Prioritize “{top_factor["label"]}”'
                          if top_factor is not None else
+                         "Company-wide: No factor has a positive modeled yearly value under current assumptions."
+                         if globals().get("factor_result") and factor_result["availability"] == "zero_matches" else
                          "Company-wide: No verified factor is currently available.")
 team_recommendation = (f"Team review: Review the {start_count} {team_word} with the "
                        "strongest combined signals." if start_count else
+                       "Team review: Combined signals cannot be assessed from the available evidence."
+                       if story.get("start_availability") == "unassessable" else
                        "Team review: No cross-signal teams are currently available for review.")
 
 st.html(
@@ -289,6 +302,9 @@ with st.container(border=True):
                    "No verified company-wide factor is currently available. ")
     team_text = (f"Separately, the {start_count} {team_word} shown here appeared on at least "
                  "two independent concern or opportunity lists. " if start_count else
+                 "Separately, the combined team rule cannot be assessed from the available "
+                 "outcome and model evidence. "
+                 if story.get("start_availability") == "unassessable" else
                  "Separately, no team currently appears on at least two available concern "
                  "or opportunity lists. ")
     explanation = (factor_text + team_text + lists_text + " Teams are ordered by how many "
@@ -483,7 +499,9 @@ with st.container(border=True):
     st.markdown("#### :material/target: 4. Where to start")
 
     if start.empty:
-        st.caption("No team shows up on two or more lists.")
+        st.caption("This rule cannot be assessed from the available outcome and model evidence."
+                   if story.get("start_availability") == "unassessable" else
+                   "No team shows up on two or more assessable lists.")
     else:
         st.markdown("*These teams show up on two or more lists: high risk, biggest "
                     "opportunity or highest extra cost.*")

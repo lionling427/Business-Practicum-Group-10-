@@ -5,6 +5,8 @@ import pandas as pd
 import streamlit as st
 
 from src.layout import hidden
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
 from src.tools.insights import Q12_ITEMS
 
 from src.tools.longitudinal import (
@@ -13,8 +15,6 @@ from src.tools.longitudinal import (
     OUTCOME_LABELS,
     analyze_change,
     explain_item_change,
-    explain_team_change,
-    item_change,
     item_change_chart,
     outcome_summary,
     question_matrix,
@@ -84,7 +84,21 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
         key="change_same_employees",
     )
 
-change = item_change(df, same_employees=same_employees, before=before, after=after)
+result_context = AnalystContext(
+    df=df, analysis=st.session_state.get("uploaded_analysis"),
+    change=st.session_state.get("change_analysis"),
+    assumptions=st.session_state.get("assumptions") or Assumptions(),
+    user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""))
+change_result = execute(result_context,
+    "change", {"kind": "items", "same_employees": same_employees,
+               "before": before, "after": after})
+if change_result["availability"] == "suppressed":
+    st.info(change_result["values"]["reason"])
+    st.stop()
+change = {**change_result["values"], "table": pd.DataFrame(change_result["rows"])}
 table = change["table"]
 index_row = table[table["measure"] == INDEX].iloc[0]
 items = table[table["measure"] != INDEX]
@@ -186,18 +200,21 @@ if not hidden("change.teams"):
     teams = team_change(df, before=before, after=after)
 
     if not teams.empty:
+        movers_result = execute(result_context, "change",
+                                {"kind": "teams", "before": before, "after": after,
+                                 "extremes": 8})
 
         with st.container(border=True):
 
             st.subheader("Teams that moved most", anchor=False)
 
-            team_story = explain_team_change(teams)
+            team_story = movers_result["values"]["story"]
 
             chart_col, story_col = st.columns([2, 1], gap="large")
 
             with chart_col:
                 st.altair_chart(
-                    team_movers_chart(teams),
+                    team_movers_chart(pd.DataFrame(movers_result["rows"])),
                     width="stretch",
                     alt="Teams with the biggest rises and falls in average engagement",
                 )

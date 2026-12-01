@@ -1,17 +1,19 @@
 # PROCESS 1 – IMPORTS
 
+import pandas as pd
 import streamlit as st
 
 from src.layout import hidden
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
+from src.tools.insights import analysis_frame
 
 from src.tools.prediction import (
     MIN_FORECAST_WAVES,
     MIN_GROUP,
-    employee_risk_by_group,
     explain_forecast,
     explain_group_risk,
     forecast_chart,
-    forecast_engagement,
     group_risk_chart,
 )
 from src.tools.survival import (
@@ -42,6 +44,15 @@ page_header(
 )
 
 df, validation = require_data()
+prediction_context = AnalystContext(
+    df=df, analysis=st.session_state.get("uploaded_analysis"),
+    change=st.session_state.get("change_analysis"),
+    assumptions=st.session_state.get("assumptions") or
+        Assumptions(headcount=len(analysis_frame(df))),
+    user_id=st.session_state.get("user_id", ""), role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report"))
 
 groups = [c for c in ["department", "role_level", "pay_band", "shift_type"] if c in df.columns]
 
@@ -75,12 +86,8 @@ if not hidden("predictions.group_risk"):
                 label_visibility="collapsed",
             ) or groups[0]
 
-            try:
-                risk = employee_risk_by_group(
-                    df, group, health_report=st.session_state.get("health_report"))
-            except ValueError as exc:
-                risk = None
-                st.info(str(exc), icon=":material/info:")
+            risk_result = execute(prediction_context, "group_risk", {"group": group})
+            risk = {**risk_result["values"], "table": pd.DataFrame(risk_result["rows"])}
 
         if risk is not None and risk["status"] != "useful":
 
@@ -187,7 +194,10 @@ if not hidden("predictions.forecast"):
                 label_visibility="collapsed",
             )
 
-        forecast = forecast_engagement(df, scope, value)
+        forecast_result = execute(prediction_context, "forecast",
+                                  {"group": scope, "value": value})
+        forecast = {**forecast_result["values"],
+                    "history": pd.DataFrame(forecast_result["rows"])}
 
         if not forecast["available"]:
 

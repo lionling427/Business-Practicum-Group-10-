@@ -2,6 +2,9 @@
 
 import streamlit as st
 
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
+
 from src.tools.dashboard import (
     driver_chart,
     driver_rows,
@@ -236,18 +239,27 @@ TRAP_ICONS = {"department": ":material/domain:", "manager": ":material/superviso
               "nonresponse": ":material/how_to_reg:"}
 
 traps = trap_checks(df)
+trap_result = execute(AnalystContext(
+    df=df, analysis=analysis, change=st.session_state.get("change_analysis"),
+    assumptions=st.session_state.get("assumptions") or Assumptions(),
+    user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    traps=traps), "analytical_traps", {})
+trap_states = {row["name"]: row for row in trap_result["rows"]}
 
 with st.container(border=True):
 
     st.subheader("Analytical traps checked", anchor=False)
     st.caption(
-        f"Three common ways engagement results mislead, tested on {traps['wave']} with the "
+        f"Three common ways engagement results mislead, tested on {trap_result['values']['survey']} with the "
         "same fixed models."
     )
 
     for name, column in zip(TRAP_NAMES, st.columns(3, gap="large")):
 
-        trap = traps[name]
+        trap = trap_states[name]
 
         with column:
             st.markdown(f"**{TRAP_ICONS[name]} {TRAP_NAMES[name]}**")

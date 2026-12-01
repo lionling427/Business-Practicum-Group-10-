@@ -1,9 +1,12 @@
 # PROCESS 1 – IMPORTS
 
 import pandas as pd
+import hashlib
 import streamlit as st
 
 from src.tools.insights import analysis_frame, team_scorecard
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
 from src.tools.strengths import (
     DOMAIN_MEANING,
     DOMAINS,
@@ -63,7 +66,8 @@ with st.container(border=True):
             "coached (1 = took part in strengths coaching). Export it from Gallup Access or "
             "enter it by hand.")
         if file is not None:
-            table, key = pd.read_csv(file), ("file", file.name, file.size)
+            content = file.getvalue()
+            table, key = pd.read_csv(file), ("file", hashlib.sha256(content).hexdigest())
 
     example = pd.DataFrame({"employee_id": ["E0001", "E0002"],
                             "top1": ["Achiever", "Woo"], "top2": ["Learner", "Empathy"],
@@ -86,14 +90,35 @@ if key not in cache:
         st.stop()
 strengths = cache[key]
 st.session_state["active_strengths"] = strengths          # the Teams page coach uses it too
+st.session_state["active_strengths_source"] = source
+st.session_state["active_strengths_identity"] = key
 
 if strengths["unknown"]:
     st.warning("Not recognised as theme names (left out): " + ", ".join(strengths["unknown"][:10]),
                icon=":material/warning:")
 
 scorecard = team_scorecard(df, analysis)
-teams = team_profiles(strengths, df, scorecard)
-company = company_profile(strengths)
+if source == "demo":
+    # Illustrative data remain visible on this page, never as organizational evidence for Ask AI.
+    teams = team_profiles(strengths, df, scorecard)
+    company = company_profile(strengths)
+    result_context = None
+else:
+    result_context = AnalystContext(
+        df=df, analysis=analysis, change=st.session_state.get("change_analysis"),
+        assumptions=st.session_state.get("assumptions") or Assumptions(),
+        user_id=st.session_state.get("user_id", ""),
+        role=st.session_state.get("role", ""),
+        upload_signature=st.session_state.get("upload_signature", ""),
+        scope_signature=st.session_state.get("scope_signature", ""),
+        strengths_data=strengths, strengths_source=source,
+        strengths_signature=repr(key),
+    )
+    company_result = execute(result_context, "strengths", {"scope": "company"})
+    teams = team_profiles(strengths, df, scorecard)
+    company = {"people": company_result["values"]["people"],
+               "mix": pd.Series(company_result["values"]["mix"]),
+               "top_themes": pd.Series(company_result["rows"])}
 mix = company["mix"]
 
 
@@ -193,7 +218,8 @@ with st.container(border=True):
     st.caption("Compares how much coached teams changed between the last two surveys with how "
                "much other teams changed (a fair before-and-after comparison).")
 
-    pilot = pilot_effect(df, strengths, measure)
+    pilot = (pilot_effect(df, strengths, measure) if result_context is None else
+             execute(result_context, "strengths_pilot", {"measure": measure})["values"])
     if pilot["status"] == "no_pilot":
         st.info(pilot["text"], icon=":material/info:")
     else:

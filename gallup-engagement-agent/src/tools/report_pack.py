@@ -63,12 +63,14 @@ def _plain(text: str) -> str:
 
 def build_pack(df: pd.DataFrame, analysis: dict | None, assumptions: Assumptions | None = None,
                traps: dict | None = None, change_analysis: dict | None = None,
-               audit: dict | None = None, sections: list[str] | None = None) -> list[dict]:
+               audit: dict | None = None, sections: list[str] | None = None,
+               financial_result: dict | None = None) -> list[dict]:
     a = assumptions or Assumptions(headcount=len(analysis_frame(df)))
     wanted = set(sections or SECTIONS)
     brief = build_ceo_brief(df, analysis, a, traps)
     story = build_action_story(df, analysis, change_analysis, a, traps)
-    factors = factor_value(df, analysis, a, traps)
+    factors = (pd.DataFrame(financial_result["rows"]) if financial_result is not None
+               else factor_value(df, analysis, a, traps))
 
     slides: list[dict] = [{"kind": "title", "title": "Engagement and business results",
                            "subtitle": f"{brief['survey'].capitalize()} · {date.today():%B %Y}"}]
@@ -84,7 +86,8 @@ def build_pack(df: pd.DataFrame, analysis: dict | None, assumptions: Assumptions
         chart = factor_chart_png(factors, a.currency) if not factors.empty else None
         slides.append({"kind": "content", "title": "What it is worth",
                        "lead": story["chapters"]["money"]["lead"],
-                       "bullets": brief["money"], "chart": chart})
+                       "bullets": brief["money"], "chart": chart,
+                       "result_id": financial_result["result_id"] if financial_result else None})
     if "What is likely to happen" in wanted and story["chapters"]["predict"]["available"]:
         chapter = story["chapters"]["predict"]
         slides.append({"kind": "content", "title": "What is likely to happen",
