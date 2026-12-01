@@ -2,16 +2,18 @@
 
 import re
 
+import altair as alt
+import pandas as pd
 import streamlit as st
 
 from src.auth import ALL_MY_TEAMS, MANAGER
+from src.tools.data_ingestion import Q12_ITEMS
 from src.tools.dashboard import kpi_tiles, latest_responses
 from src.tools.insights import MIN_TEAM_SIZE, ITEM_LABELS, manager_brief, brief_markdown, team_scorecard
-from src.tools.longitudinal import prepare, item_change, item_change_chart, survey_waves
+from src.tools.longitudinal import INDEX, prepare, item_change, item_change_chart, survey_waves
 from src.tools.manager_coach import coach_brief
 from src.tools.prediction import forecast_engagement, forecast_chart, explain_forecast
-from src.tools.visualization import (build_overview, score_gauge_chart, trend_sparkline_chart,
-                                     item_results, item_results_chart)
+from src.tools.visualization import build_overview, score_gauge_chart
 from src.tools.waves import latest_wave, wave_label
 from src.ui import page_header, require_data
 
@@ -32,6 +34,27 @@ def scope_words(text):
     return re.sub(r"\bcompany\b", "selected scope", text, flags=re.IGNORECASE)
 
 
+def _manager_trend_chart(trend, period_name):
+    """Manager trend on the full Q12 scale with horizontal grid lines."""
+    data = trend.assign(latest=trend["period"] == trend["period"].iloc[-1])
+    base = alt.Chart(data).encode(
+        x=alt.X("period:O", title=None, sort=list(data["period"]),
+                axis=alt.Axis(labelAngle=0, labelExpr=f"'{period_name.capitalize()} ' + datum.label",
+                              domain=False, ticks=False, labelFontSize=10)),
+        y=alt.Y("mean:Q", title="Average Q12 score", scale=alt.Scale(domain=[0, 5]),
+                axis=alt.Axis(values=[0, 1, 2, 3, 4, 5], grid=True,
+                              gridColor="#E6E2D8", gridWidth=0.7, domain=False)),
+        tooltip=[alt.Tooltip("period:O", title=period_name.capitalize()),
+                 alt.Tooltip("mean:Q", title="Average score", format=".2f"),
+                 alt.Tooltip("pct_engaged:Q", title="% engaged", format=".1f"),
+                 alt.Tooltip("employees:Q", title="Employees", format=",")])
+    line = base.mark_line(color="#6D786F", strokeWidth=2)
+    dots = base.mark_circle(size=70).encode(
+        color=alt.condition("datum.latest", alt.value("#2F6B3F"), alt.value("#6D786F")))
+    return (alt.layer(line, dots).properties(height=175, width="container")
+            .configure_view(stroke=None))
+
+
 def overview(df):
     scope = st.session_state["selected_manager_scope"]
     values = {tile["label"]: tile["value"] for tile in kpi_tiles(df)}
@@ -42,14 +65,117 @@ def overview(df):
     card = build_overview(df)
     columns = st.columns(3, gap="large")
     with columns[0]:
-        st.altair_chart(score_gauge_chart(card["current"]), width="stretch")
-        st.caption("Average Q12 score (1–5)")
+        with st.container(border=True, height=265):
+            st.caption("Average Q12 score (1-5)")
+            st.altair_chart(score_gauge_chart(card["current"]), width="stretch")
     with columns[1]:
-        st.altair_chart(trend_sparkline_chart(card["trend"], card["period_name"]), width="stretch")
-        st.caption("Engagement across surveys in your selected scope")
+        with st.container(border=True, height=265):
+            st.caption("Engagement across surveys in your selected scope")
+            st.altair_chart(_manager_trend_chart(card["trend"], card["period_name"]),
+                            width="stretch")
     with columns[2]:
-        st.altair_chart(item_results_chart(item_results(df)), width="stretch")
-        st.caption("Agreement by Q12 question")
+        with st.container(border=True, height=265):
+            st.caption("Engagement scorecard")
+            st.metric("Employees classified as engaged",
+                      values.get("Employees engaged", "Unavailable"))
+
+
+def manager_q12_scores(df):
+    """Latest-survey Q12 item means for the authorized Manager scope."""
+    data = prepare(df)
+    if data.empty:
+        return pd.DataFrame(columns=["item", "question", "value", "respondents"])
+    wave = latest_wave(data)
+    if wave is not None and "wave" in data:
+        data = data.loc[data["wave"].eq(wave)]
+    rows = []
+    for item in Q12_ITEMS:
+        if item not in data:
+            continue
+        scores = pd.to_numeric(data[item], errors="coerce").dropna()
+        if len(scores) >= MIN_TEAM_SIZE:
+            rows.append({"item": item, "question": f"{item} - {ITEM_LABELS.get(item, item)}",
+                         "value": float(scores.mean()), "respondents": len(scores)})
+    return pd.DataFrame(rows, columns=["item", "question", "value", "respondents"])
+
+
+def _manager_q12_filter(items, action, item=None):
+    prefix = "manager_q12"
+    if action == "default" and st.session_state[f"{prefix}_default"]:
+        chosen = []
+    elif action == "all":
+        chosen = list(items) if st.session_state[f"{prefix}_all"] else []
+    else:
+        chosen = [code for code in items if st.session_state[f"{prefix}_item_{code}"]]
+    st.session_state[f"{prefix}_selection"] = chosen
+    st.session_state[f"{prefix}_default"] = not chosen
+    st.session_state[f"{prefix}_all"] = bool(chosen) and len(chosen) == len(items)
+    for code in items:
+        st.session_state[f"{prefix}_item_{code}"] = code in chosen
+
+
+def _manager_q12_chart(df):
+    scores = manager_q12_scores(df)
+    st.subheader("Q12 scores by question", anchor=False)
+    if scores.empty:
+        st.info("No Q12 question has enough responses to display.")
+        return
+    items = scores["item"].tolist()
+    prefix = "manager_q12"
+    binding = (st.session_state.get("scope_signature"), tuple(items))
+    if st.session_state.get(f"{prefix}_binding") != binding:
+        st.session_state[f"{prefix}_binding"] = binding
+        st.session_state[f"{prefix}_selection"] = []
+        st.session_state[f"{prefix}_default"] = True
+        st.session_state[f"{prefix}_all"] = False
+        for code in items:
+            st.session_state[f"{prefix}_item_{code}"] = False
+    title_col, filter_col, sort_col = st.columns([5, 1.2, 2], vertical_alignment="center")
+    title_col.caption("Average score (1-5) across your selected scope in the latest survey.")
+    with filter_col.popover("Filter", width="content"):
+        st.checkbox("Default", key=f"{prefix}_default",
+                    on_change=_manager_q12_filter, args=(items, "default"))
+        st.checkbox("Select all", key=f"{prefix}_all",
+                    on_change=_manager_q12_filter, args=(items, "all"))
+        for code in items:
+            label = scores.loc[scores["item"].eq(code), "question"].iloc[0]
+            st.checkbox(label, key=f"{prefix}_item_{code}",
+                        on_change=_manager_q12_filter, args=(items, "item", code))
+    with sort_col.popover("Sort", width="content"):
+        sort = st.radio("Order", ["Poorest first", "Best first"],
+                        key=f"{prefix}_sort", label_visibility="collapsed")
+    poorest = sort == "Poorest first"
+    ordered = scores.sort_values(["value", "item"], ascending=[poorest, True])
+    chosen = st.session_state[f"{prefix}_selection"]
+    shown = ordered.loc[ordered["item"].isin(chosen)] if chosen else ordered.head(3)
+    shown = shown.copy()
+    shown["leading"] = False
+    shown.loc[shown.index[0], "leading"] = True
+    shown["score_label"] = shown["value"].map(lambda value: f"{value:.2f}")
+    st.caption(("Three lowest" if poorest else "Three highest") + " reportable questions"
+               if not chosen else "Selected reportable questions")
+    base = alt.Chart(shown).encode(
+        y=alt.Y("question:N", sort=shown["question"].tolist(),
+                axis=alt.Axis(title=None, labelLimit=260, grid=False, domain=False)),
+        x=alt.X("value:Q", scale=alt.Scale(domain=[0, 5]),
+                axis=alt.Axis(title="Average Q12 score", values=[0, 1, 2, 3, 4, 5],
+                              grid=True, gridColor="#E6E2D8", gridWidth=0.6, domain=False)),
+        tooltip=[alt.Tooltip("question:N", title="Question"),
+                 alt.Tooltip("value:Q", title="Average Q12", format=".2f"),
+                 alt.Tooltip("respondents:Q", title="Responses", format=",")])
+    lead_color, other_color = (("#8C2A3A", "#B9B1A8") if poorest
+                                else ("#2F6B3F", "#9DBFA5"))
+    bars = base.mark_bar(size=25).encode(
+        color=alt.condition("datum.leading", alt.value(lead_color), alt.value(other_color)))
+    lead_text = base.transform_filter(alt.datum.leading).mark_text(
+        align="right", dx=-6, color="white", fontWeight="bold").encode(text="score_label:N")
+    other_text = base.transform_filter(~alt.datum.leading).mark_text(
+        align="right", dx=-6, color="black").encode(text="score_label:N")
+    chart_col, _ = st.columns(2)
+    with chart_col:
+        st.altair_chart((bars + lead_text + other_text).properties(
+            height=max(160, len(shown) * 38)).configure_view(stroke=None),
+            width="stretch", alt="Average Q12 question scores in the selected Manager scope")
 
 
 def act(df):
@@ -63,37 +189,123 @@ def act(df):
         brief = manager_brief(df, team, analysis=analysis)
         focus = brief["focus"]
         with st.container(border=True):
-            st.markdown(f"**{team} · {focus['label']} ({focus['item']})**")
+            st.markdown(f"**{team} - {focus['label']} ({focus['item']})**")
             st.write(f"Focus score: {focus['team']:.2f}; selected-scope baseline: {focus['company']:.2f}.")
             if focus["linked_outcomes"]:
                 st.write("In the scoped analysis, this factor is associated with "
                          + " and ".join(focus["linked_outcomes"]) + ".")
             for action in brief["actions"]:
-                st.write(f"• {action}")
+                st.write(f"- {action}")
     st.caption("Modeled associations, not proven cause and effect. Suggested actions are common management practices.")
-    st.subheader("Manager Coach", anchor=False)
     selected = st.session_state["selected_manager_scope"]
     if selected == ALL_MY_TEAMS:
-        st.info("Select one of your teams in the sidebar to view the Manager Coach.")
-        return
-    brief = manager_brief(df, selected, analysis=analysis)
-    key = (st.session_state.get("scope_signature"), selected)
-    notes = st.session_state.setdefault("coach_notes", {})
-    if st.button("Write coaching note", key="manager_coach_write"):
-        with st.spinner("Writing from the verified team brief..."):
-            notes[key] = coach_brief(brief)
-    note = notes.get(key)
-    if note and note["source"] == "ai":
-        ai, verified = st.tabs(["AI coaching note", "Verified brief"])
-        with ai:
-            st.markdown(scope_words(note["text"]))
-            st.caption("Written by AI from the verified brief; every number was checked against it.")
-        with verified:
-            st.markdown(scope_words(brief_markdown(brief)))
+        selected = str(teams.iloc[0]["team_id"]) if len(teams) == 1 else None
+    if selected is None:
+        st.info("Select one of your teams in the sidebar to generate a coaching note.")
     else:
-        st.markdown(scope_words(brief_markdown(brief)))
-        if note:
-            st.caption("Showing the verified brief instead. AI coaching is unavailable or could not be verified.")
+        brief = manager_brief(df, selected, analysis=analysis)
+        key = (st.session_state.get("scope_signature"), selected)
+        notes = st.session_state.setdefault("coach_notes", {})
+        note = notes.get(key)
+        if st.session_state.get("manager_coach_visibility_binding") != key:
+            st.session_state["manager_coach_visibility_binding"] = key
+            st.session_state["manager_coach_expanded"] = bool(note)
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            if st.button("Generate Manager Coaching Note", key="manager_coach_write"):
+                with st.spinner("Writing from the verified team brief..."):
+                    notes[key] = coach_brief(brief)
+                note = notes[key]
+                st.session_state["manager_coach_expanded"] = True
+            expanded = st.session_state["manager_coach_expanded"]
+            if st.button("\u25B2" if expanded else "\u25BC",
+                         key="manager_coach_toggle",
+                         help="Collapse coaching note" if expanded else "Expand coaching note",
+                         disabled=not bool(note)):
+                st.session_state["manager_coach_expanded"] = not expanded
+        if note and st.session_state["manager_coach_expanded"]:
+            if note["source"] == "ai":
+                ai, verified = st.tabs(["AI coaching note", "Verified brief"])
+                with ai:
+                    st.markdown(scope_words(note["text"]))
+                    st.caption("Written by AI from the verified brief; every number was checked against it.")
+                with verified:
+                    st.markdown(scope_words(brief_markdown(brief)))
+            else:
+                st.markdown(scope_words(brief_markdown(brief)))
+                st.caption("Showing the verified brief instead. AI coaching is unavailable or could not be verified.")
+    _manager_q12_chart(df)
+
+
+def manager_change_interpretation(everyone, same, before, after, available):
+    """Explain only the fixed latest-two-wave charts."""
+    lead = (f"These charts compare {wave_label(before)} with {wave_label(after)}. "
+            "Each bar shows the observed change in the average Q12 answer on the 1-5 scale. "
+            "Right of zero is a rise; left is a fall. A longer bar is a larger recorded change. "
+            "Everyone who answered includes each wave's respondents, while Same people "
+            "follows only employees who answered both waves.")
+    meaning = ("Color describes a separate statistical check, not whether the recorded movement happened. "
+               "Green and burgundy bars passed the check for a rise or fall. A gray bar is "
+               "Statistically uncertain: the recorded average moved, but this test did not provide "
+               "enough evidence to confidently distinguish a continuing change from response variation. "
+               "The check accounts for testing several Q12 questions. Passing does not establish a cause; "
+               "not passing does not mean nothing happened.")
+    if not all(available.values()):
+        return lead + "\n\n" + meaning + "\n\n" + (
+            "At least one view has too few matched or reportable responses to interpret its results.")
+    def counts(result):
+        items = result["table"].loc[result["table"]["measure"].ne(INDEX)]
+        return (int(items["direction"].eq("Rose").sum()),
+                int(items["direction"].eq("Fell").sum()),
+                int(items["direction"].eq("No clear change").sum()))
+    e = counts(everyone)
+    m = counts(same)
+    observed = (f"In this comparison, Everyone who answered has {e[0]} Q12 questions that passed "
+                f"for a rise, {e[1]} that passed for a fall, and {e[2]} statistically uncertain. "
+                f"Same people has {m[0]} that passed for a rise, {m[1]} that passed for a fall, "
+                f"and {m[2]} statistically uncertain.")
+    def clear_items(result):
+        return set(result["table"].loc[
+            result["table"]["measure"].ne(INDEX)
+            & result["table"]["direction"].isin(["Rose", "Fell"]), "measure"])
+    if clear_items(everyone) != clear_items(same):
+        observed += (" The two views do not flag exactly the same questions. "
+                     "Their respondent groups differ; these charts alone cannot establish why.")
+    return lead + "\n\n" + meaning + "\n\n" + observed
+
+
+def manager_change_table(df, before, after, same_employees):
+    """Aggregate Q12 detail for the table's own wave selection."""
+    data = prepare(df)
+    first = data.loc[data["wave"].eq(before)]
+    second = data.loc[data["wave"].eq(after)]
+    result = item_change(df, same_employees=same_employees, before=before, after=after)
+    findings = result["table"].set_index("measure")
+    rows = []
+    for item in [code for code in Q12_ITEMS if code in data]:
+        if same_employees:
+            paired = pd.concat(
+                [first.set_index("employee_id")[item], second.set_index("employee_id")[item]],
+                axis=1, keys=["before", "after"]).dropna()
+            count_before = count_after = len(paired)
+        else:
+            count_before = int(first[item].count())
+            count_after = int(second[item].count())
+        if min(count_before, count_after) < MIN_TEAM_SIZE or item not in findings.index:
+            continue
+        finding = findings.loc[item]
+        row = {"Question": f"{item} - {ITEM_LABELS.get(item, item)}",
+               "Before": float(finding["before"]), "After": float(finding["after"]),
+               "Change (points)": float(finding["change"]),
+               "Status": ("Statistically uncertain" if finding["direction"] == "No clear change"
+                          else f"Passed: {finding['direction'].lower()}"),
+               "Before responses": count_before, "After responses": count_after}
+        if same_employees:
+            difference = paired["after"] - paired["before"]
+            row.update({"Rose": int(difference.gt(0).sum()),
+                        "Fell": int(difference.lt(0).sum()),
+                        "Unchanged": int(difference.eq(0).sum())})
+        rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def predictions(df):
@@ -103,19 +315,48 @@ def predictions(df):
     if forecast["available"]:
         st.altair_chart(forecast_chart(forecast), width="stretch")
     st.subheader("Everyone vs the same people", anchor=False)
-    if len(survey_waves(df)) < 2:
+    waves = survey_waves(df)
+    if len(waves) < 2:
         st.info("At least two survey waves are needed to compare changes.")
         return
+    before, after = waves[-2:]
+    changes, available = {}, {}
     for same, column in zip((False, True), st.columns(2)):
         with column:
             st.markdown("**Same people**" if same else "**Everyone who answered**")
             change = item_change(df, same_employees=same)
+            changes[same] = change
             table = change["table"]
-            if table.empty or not table["n"].ge(MIN_TEAM_SIZE).all():
+            available[same] = not table.empty and bool(table["n"].ge(MIN_TEAM_SIZE).all())
+            if not available[same]:
                 st.info("Too few responses for this comparison under the existing reporting minimum.")
             else:
-                st.altair_chart(item_change_chart(change), width="stretch")
+                st.altair_chart(item_change_chart(change, uncertain_label="Statistically uncertain"),
+                                width="stretch")
+    st.subheader("Interpretation", anchor=False)
+    st.write(manager_change_interpretation(
+        changes[False], changes[True], before, after, available))
     st.caption("These are aggregate survey changes. Forecasts are estimates, not individual predictions or guarantees.")
+    st.subheader("Explore other waves - table only", anchor=False)
+    from_col, to_col, view_col = st.columns(3)
+    table_before = from_col.selectbox(
+        "From", waves[:-1], index=len(waves) - 2, format_func=wave_label,
+        key="manager_change_table_before")
+    later = [wave for wave in waves if wave > table_before]
+    table_after = to_col.selectbox(
+        "To", later, index=len(later) - 1, format_func=wave_label,
+        key=f"manager_change_table_after_{table_before}")
+    view = view_col.selectbox(
+        "View", ["Everyone who answered", "Same people"],
+        key="manager_change_table_view")
+    detail = manager_change_table(
+        df, table_before, table_after, same_employees=view == "Same people")
+    if detail.empty:
+        st.info("No Q12 question has enough reportable answers for this table comparison.")
+    else:
+        st.dataframe(detail, hide_index=True, width="stretch")
+        st.caption("Counts describe only reportable answers in the selected waves. "
+                   "The table controls do not change the charts or Interpretation above.")
 
 
 def trust():
@@ -124,6 +365,10 @@ def trust():
     for name, column in zip(("checks_run", "pass", "warn", "fail"), st.columns(4)):
         column.metric({"checks_run": "Checks run", "pass": "Passed", "warn": "Warnings", "fail": "Errors"}[name],
                       summary.get(name, "Unavailable"), border=True)
+    st.markdown("""- **Checks run:** Automated data-quality checks applied to this upload and selected scope.
+- **Passed:** Checks that met their criteria.
+- **Warnings:** Findings to review; they do not automatically block analysis.
+- **Errors:** Failed checks that may block the affected analysis or outcome.""")
     st.write("Survey summaries describe respondents in your selected teams. Outcome models use the newest survey with observed outcomes; forecasts require sufficient survey history and existing validation checks.")
     st.write(f"Detailed reporting requires at least {MIN_TEAM_SIZE} respondents. Individual responses, employee risk scores, and raw exports are not available in this view.")
     st.write("Associations do not establish cause and effect. Survey nonresponse, small samples, and changes in team membership can affect interpretation. Use the results to guide team conversations.")
