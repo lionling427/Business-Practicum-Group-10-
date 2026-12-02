@@ -157,6 +157,7 @@ def test_teams_page_shows_risk_ranking(csv_bytes):
     _assert_clean(at, "teams with risk")
     assert any("Manager coach" in h.value for h in at.subheader)
     assert any("passed its test" in m.value for m in at.markdown)
+    assert any("Why Team" in m.value for m in at.markdown)
     assert len(at.dataframe) >= 1      # the watchlist
 
 

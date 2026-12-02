@@ -270,7 +270,11 @@ def test_general_team_plan_defaults_to_coach_focus_and_clear_is_local():
     assert general["messages"][0]["content"] == "Keep general chat"
 
 
-def test_ask_ai_page_restores_general_thread_after_team_context():
+@pytest.mark.parametrize(("user_id", "role"), [
+    ("hr", "HR"),
+    ("executive", "CEO_CFO"),
+])
+def test_ask_ai_page_restores_general_thread_after_team_context(user_id, role):
     from streamlit.testing.v1 import AppTest
     from src.agent import PROJECT_ROOT
     from src.tools.team_followups import start_team_handoff, HANDOFF_KEY
@@ -279,8 +283,8 @@ def test_ask_ai_page_restores_general_thread_after_team_context():
 
     at = AppTest.from_file(str(PROJECT_ROOT / "app_pages" / "agent.py"),
                            default_timeout=35)
-    for key, value in {"authenticated": True, "user_id": "hr", "role": "HR",
-                       "scope_signature": "hr-upload", "upload_signature": "contents-A",
+    for key, value in {"authenticated": True, "user_id": user_id, "role": role,
+                       "scope_signature": f"{user_id}-upload", "upload_signature": "contents-A",
                        "upload_identity": "session-A", "uploaded_data": _priority_fixture(12, 2),
                        "uploaded_validation": {"capabilities": {"outcomes": False}}}.items():
         at.session_state[key] = value
@@ -288,7 +292,9 @@ def test_ask_ai_page_restores_general_thread_after_team_context():
         at.run()
         assert not at.exception
         at.session_state["messages"].append({"role": "assistant", "content": "General saved"})
-        start_team_handoff(at.session_state, "T000", "contents-A")
+        handoff_state = {"upload_identity": at.session_state["upload_identity"]}
+        start_team_handoff(handoff_state, "T000", "contents-A")
+        at.session_state[HANDOFF_KEY] = handoff_state[HANDOFF_KEY]
         at.run()
         assert not at.exception
         assert "General saved" not in str(at.session_state["messages"])
@@ -298,7 +304,7 @@ def test_ask_ai_page_restores_general_thread_after_team_context():
         assert not at.exception
         assert "General saved" in str(at.session_state["messages"])
         assert "Team saved" not in str(at.session_state["messages"])
-        start_team_handoff(at.session_state, "T000", "contents-A")
+        at.session_state[HANDOFF_KEY] = handoff_state[HANDOFF_KEY]
         at.run()
         assert not at.exception
         assert "Team saved" in str(at.session_state["messages"])

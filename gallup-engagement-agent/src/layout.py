@@ -25,9 +25,10 @@ LOGO = str(_ASSETS / "engagai_logo.png")
 LOGO_ICON = str(_ASSETS / "engagai_icon.png")
 
 NAVIGATION = {
-    "For CEO & CFO": [
+    "Organization": [
         {
             "title": "Executive summary",
+            "nav_label": "Overview",
             "icon": ":material/summarize:",
             "default": True,
             "description": "Where engagement stands now and how it is changing.",
@@ -37,6 +38,7 @@ NAVIGATION = {
         },
         {
             "title": "Strategy: where to act",
+            "nav_label": "Strategy: act",
             "icon": ":material/target:",
             "description": "The story in one sentence, what drives results, what it is worth, "
                            "where to act and which teams to start with.",
@@ -73,7 +75,7 @@ NAVIGATION = {
             ],
         },
     ],
-    "For HR and managers": [
+    "Teams": [
         {
             "title": "Team drill-down",
             "icon": ":material/groups:",
@@ -86,7 +88,7 @@ NAVIGATION = {
             ],
         },
     ],
-    "Evidence and tools": [
+    "Evidence & tools": [
         {
             "title": "Trust",
             "icon": ":material/verified:",

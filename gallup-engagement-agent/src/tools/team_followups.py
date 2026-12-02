@@ -1,10 +1,10 @@
-"""HR-only Ask AI handoff and bounded, selected-team evidence."""
+"""Bounded selected-team Ask AI handoff for full-data organizational roles."""
 
 import json
 import math
 import re
 
-from src.auth import HR
+from src.auth import CEO_CFO, HR
 from src.tools.agent_context import generate_verified_reply
 from src.tools.dashboard import team_watchlist
 from src.tools.insights import MIN_TEAM_SIZE, manager_brief, team_scorecard
@@ -19,6 +19,7 @@ TEAM_QUERY_KEY = "engagai_team"
 UPLOAD_QUERY_KEY = "engagai_upload"
 WAVE_QUERY_KEY = "engagai_wave"
 DEPARTMENT_QUERY_KEY = "engagai_department"
+TEAM_CONTEXT_ROLES = frozenset({CEO_CFO, HR})
 
 
 def start_team_handoff(state, team_id, upload_signature, *, requested_wave=None,
@@ -27,6 +28,7 @@ def start_team_handoff(state, team_id, upload_signature, *, requested_wave=None,
     state[HANDOFF_KEY] = {
         "view_id": "team_drilldown.watchlist", "rule_id": "team_evidence",
         "team_id": str(team_id), "selected_entity": str(team_id),
+        "operation": "team_evidence", "arguments": {"team_id": str(team_id)},
         "filters": dict(filters or {}), "requested_wave": requested_wave,
         "upload_signature": upload_signature,
         "upload_identity": state.get("upload_identity")}
@@ -34,8 +36,8 @@ def start_team_handoff(state, team_id, upload_signature, *, requested_wave=None,
 
 def accept_team_link(state, team_id, upload_identity, *, requested_wave=None,
                      filters=None):
-    """Accept a page link only for this HR session's current upload."""
-    if (state.get("authenticated") and state.get("role") == HR and
+    """Accept a page link only for an eligible session's current upload."""
+    if (state.get("authenticated") and state.get("role") in TEAM_CONTEXT_ROLES and
             state.get("upload_signature") and state.get("upload_identity") and
             upload_identity == state["upload_identity"] and team_id and
             state.get("uploaded_data") is not None and
@@ -53,11 +55,11 @@ def clear_team_handoff(state):
 
 
 def current_team_handoff(state):
-    """Reject a stale or non-HR selection without returning its team ID."""
+    """Reject a stale or ineligible selection without returning its team ID."""
     handoff = state.get(HANDOFF_KEY)
     if not isinstance(handoff, dict):
         return None
-    if (state.get("role") != HR or not state.get("authenticated") or
+    if (state.get("role") not in TEAM_CONTEXT_ROLES or not state.get("authenticated") or
             not state.get("upload_signature") or
             handoff.get("upload_signature") != state.get("upload_signature") or
             handoff.get("upload_identity") not in {None, state.get("upload_identity")} or
@@ -188,7 +190,7 @@ def _team_claim_issues(answer, team_id, facts, plan_basis=None, allow_plan_refer
     return issues
 
 
-TEAM_SYSTEM_PROMPT = """You help HR understand one selected team's verified evidence and, when
+TEAM_SYSTEM_PROMPT = """You help an authorized organizational leader understand one selected team's verified evidence and, when
 manager_coach evidence is supplied, draft a tentative plan for the stated goal. Answer conversationally,
 normally in short prose rather than a report or long list. Use only the supplied evidence.
 Priority requires

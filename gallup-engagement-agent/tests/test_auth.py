@@ -5,6 +5,8 @@ from streamlit.testing.v1 import AppTest
 
 from src.auth import ALL_MY_TEAMS, MANAGER, authenticate, authorized_teams, scoped_frame
 from src.agent import PROJECT_ROOT
+from src.hub import build_pages
+from src.layout import MANAGER_NAVIGATION, NAVIGATION
 
 
 def test_accounts_and_invalid_password():
@@ -78,7 +80,25 @@ def test_login_gate_and_executive_navigation():
     assert at.session_state["role"] == "CEO_CFO"
     assert len(at.file_uploader) == 1
     assert {page["page_name"] for page in at._registered_pages.values()} >= {
-        "Executive summary", "Financial impact", "Team drill-down", "Trust", "Tools"}
+        "Overview", "Strategy: act", "Financial impact", "Team drill-down", "Trust", "Tools"}
+
+
+def test_executive_and_hr_share_sidebar_labels_without_changing_manager_navigation():
+    expected_sections = ["Organization", "Teams", "Evidence & tools"]
+    expected_titles = [
+        "Overview", "Strategy: act", "Financial impact", "Predictions & risk",
+        "Team drill-down", "Trust", "Tools",
+    ]
+    for role in ("CEO_CFO", "HR"):
+        pages, _ = build_pages(role)
+        assert list(pages) == expected_sections
+        assert len([page for section in pages.values() for page in section]) == len(expected_titles)
+    assert [entry.get("nav_label", entry["title"])
+            for entries in NAVIGATION.values() for entry in entries] == expected_titles
+    assert [entry["title"] for entries in MANAGER_NAVIGATION.values()
+            for entry in entries] == ["Overview", "Act", "Predictions", "Trust", "Tools"]
+    assert NAVIGATION["Organization"][0]["title"] == "Executive summary"
+    assert NAVIGATION["Organization"][1]["title"] == "Strategy: where to act"
 
 
 def test_hr_login_and_upload():
@@ -88,7 +108,9 @@ def test_hr_login_and_upload():
     at.button[0].click().run()
     assert not at.exception
     assert at.session_state["role"] == "HR"
-    assert any(page["page_name"] == "Financial impact" for page in at._registered_pages.values())
+    assert {page["page_name"] for page in at._registered_pages.values()} == {
+        "Overview", "Strategy: act", "Financial impact", "Predictions & risk",
+        "Team drill-down", "Trust", "Tools"}
     at.file_uploader(key="data_file").upload("teams.csv", _survey(), "text/csv").run()
     assert not at.exception
     assert set(at.session_state["uploaded_data"].team_id) == {"T0", "T1"}
@@ -120,7 +142,7 @@ def test_manager_upload_scope_and_missing_manager():
     at.file_uploader(key="data_file").upload("teams.csv", _survey(), "text/csv").run()
     assert not at.exception
     assert at.session_state["authorized_team_ids"] == ("T0",)
-    assert at.session_state["selected_manager_scope"] == ALL_MY_TEAMS
+    assert at.session_state["selected_manager_scope"] == "T0"
     assert set(at.session_state["uploaded_data"].team_id) == {"T0"}
     at.file_uploader(key="data_file").upload("other.csv", _survey(("M000013",)), "text/csv").run()
     assert not at.exception

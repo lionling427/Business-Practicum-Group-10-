@@ -2,7 +2,11 @@
 
 import streamlit as st
 
-from src.auth import HR
+from src.auth import CEO_CFO, HR
+from src.ask_ai_workspace import (
+    show_artifacts as show_uploaded_artifacts,
+    show_sources as show_uploaded_sources,
+)
 from src.agent import ask_agent
 from src.tools.agent_context import (
     check_numbers,
@@ -49,7 +53,7 @@ from src.tools.view_handoff import (
     VIEW_QUERY_KEY, VIEW_STATE_KEY, accept_view_link, current_view_handoff,
 )
 from src.tools.analyst_runtime import run_turn
-from src.tools.analyst_artifacts import ArtifactError, edit_deck, preview_and_pdf, refresh_manifest, render_chart, workspace
+from src.tools.analyst_artifacts import ArtifactError, edit_deck, preview_and_pdf, refresh_manifest, workspace
 from src.tools.financial import Assumptions
 from src.tools.insights import analysis_frame
 from src.ui import page_header, require_data, run_statistical_analysis
@@ -88,7 +92,7 @@ TEAM_EXAMPLES = [
     "Why does this team need attention?",
     "Which observed comparison supports the flag?",
     "How should I read mixed or missing signals?",
-    "What evidence should HR verify next?",
+    "What evidence should we verify next?",
 ]
 
 link_requested = TEAM_QUERY_KEY in st.query_params
@@ -178,7 +182,8 @@ had_handoff = HANDOFF_KEY in st.session_state
 active_team = current_team_handoff(st.session_state)
 active_view = current_view_handoff(st.session_state) if active_team is None else None
 team_record = None
-if active_team is not None and df is not None and st.session_state.get("role") == HR:
+if (active_team is not None and df is not None and
+        st.session_state.get("role") in {CEO_CFO, HR}):
     try:
         team_record = build_team_record(
             df, analysis, active_team, st.session_state.get("health_report"))
@@ -272,7 +277,7 @@ WELCOME = (
 )
 TEAM_WELCOME = (
     "Ask about this team's Priority and Needs attention signals, the observed comparisons, "
-    "missing evidence, or what HR should verify next. I can also draft a tentative plan "
+    "missing evidence, or what to verify next. I can also draft a tentative plan "
     "for a goal you choose, using the same focus and project-curated practices as Manager Coach."
 )
 welcome = TEAM_WELCOME if active_team else WELCOME
@@ -348,20 +353,8 @@ def readable(value):
 def show_sources(message):
 
     if message.get("result_ids"):
-        results = workspace(dialogue)["results"]
-        available = [results[rid] for rid in message["result_ids"]
-                     if rid in results and current_ctx is not None and
-                     revalidate_result(current_ctx, results[rid])]
-        if len(available) != len(message["result_ids"]):
-            st.caption("Evidence for this answer is no longer current; retrieve it again before using it.")
-            return
-        if available:
-            with st.expander("Based on: " + ", ".join(dict.fromkeys(r["source"] for r in available)),
-                             icon=":material/fact_check:"):
-                for result in available:
-                    st.write(f"**{result['source']} · {result['measure']}** — {result['rule']}")
-                    if result["caveat"]:
-                        st.caption(result["caveat"])
+        if current_ctx is not None:
+            show_uploaded_sources(message, dialogue, current_ctx)
         return
 
     if message.get("unverified"):
@@ -389,25 +382,8 @@ def show_sources(message):
 
 
 def show_artifacts(message):
-    book = workspace(dialogue)
-    for artifact_id in message.get("artifact_ids", []):
-        artifact = book["artifacts"].get(artifact_id)
-        if artifact is None or artifact["result_id"] not in book["results"]:
-            continue
-        result = book["results"][artifact["result_id"]]
-        if current_ctx is None or not revalidate_result(current_ctx, result):
-            st.caption("This artifact is stale or inaccessible; retrieve current evidence to replace it.")
-            continue
-        st.markdown(f"**{artifact['spec']['title']}**")
-        if artifact["kind"] == "finding":
-            st.write(result["values"] or result["rows"][:3])
-        elif artifact["kind"] == "table":
-            import pandas as pd
-            st.dataframe(pd.DataFrame(result["rows"] or [result["values"]]),
-                         hide_index=True, width="stretch")
-        else:
-            st.altair_chart(render_chart(dialogue, artifact), width="stretch")
-        st.caption(f"{result['source']} · {result['rule']} · {result['wave'] or 'current survey'}")
+    if current_ctx is not None:
+        show_uploaded_artifacts(message, dialogue, current_ctx)
 
 
 for message in st.session_state.messages:

@@ -28,6 +28,9 @@ RULE_VERSIONS = {
 }
 AVAILABILITY = frozenset({"available", "partial", "zero_matches", "unassessable",
                           "blocked", "suppressed"})
+ISSUE_CODES = frozenset({"evidence_unavailable", "insufficient_population",
+                         "unsupported_operation", "invalid_request", "provider_failure",
+                         "unexpected_failure", "verification_failure"})
 
 
 @dataclass(frozen=True)

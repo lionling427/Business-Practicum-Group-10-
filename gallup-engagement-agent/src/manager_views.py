@@ -9,12 +9,13 @@ import streamlit as st
 from src.auth import ALL_MY_TEAMS, MANAGER
 from src.tools.data_ingestion import Q12_ITEMS
 from src.tools.dashboard import kpi_tiles, latest_responses
-from src.tools.insights import ACTION_LIBRARY, MIN_TEAM_SIZE, ITEM_LABELS, manager_brief, brief_markdown, team_scorecard
+from src.tools.insights import MIN_TEAM_SIZE, ITEM_LABELS, team_scorecard
 from src.tools.longitudinal import INDEX, prepare, item_change, item_change_chart, survey_waves
 from src.tools.manager_coach import coach_brief
+from src.tools.manager_basis import manager_coaching_brief, manager_q12_scores
 from src.tools.prediction import forecast_engagement, forecast_chart, explain_forecast
 from src.tools.visualization import HIGH_COLOR, MUTED_COLOR, build_overview, score_gauge_chart
-from src.tools.waves import latest_wave, model_wave, wave_label
+from src.tools.waves import latest_wave, wave_label
 from src.ui import page_header, require_data
 
 
@@ -117,58 +118,6 @@ def overview(df):
     else:
         st.write("See Act for each team's lowest reportable Q12 discussion focus and "
                  "Predictions for observed changes.")
-
-
-def manager_q12_scores(df):
-    """Latest-survey Q12 item means for the authorized Manager scope."""
-    data = prepare(df)
-    if data.empty:
-        return pd.DataFrame(columns=["item", "question", "value", "respondents"])
-    wave = latest_wave(data)
-    if wave is not None and "wave" in data:
-        data = data.loc[data["wave"].eq(wave)]
-    rows = []
-    for item in Q12_ITEMS:
-        if item not in data:
-            continue
-        scores = pd.to_numeric(data[item], errors="coerce").dropna()
-        if len(scores) >= MIN_TEAM_SIZE:
-            rows.append({"item": item, "question": f"{item} - {ITEM_LABELS.get(item, item)}",
-                         "value": float(scores.mean()), "respondents": len(scores)})
-    return pd.DataFrame(rows, columns=["item", "question", "value", "respondents"])
-
-
-def manager_coaching_brief(df, team_id, analysis=None):
-    """Manager-only Coach brief: lowest reportable item in this team's latest survey."""
-    brief = manager_brief(df, team_id, analysis=analysis)
-    team_df = df.loc[df["team_id"].eq(team_id)]
-    scores = manager_q12_scores(team_df)
-    if scores.empty:
-        raise ValueError("No reportable latest-survey Q12 item is available for this team.")
-    lowest = scores.sort_values(["value", "item"]).iloc[0]
-    item = lowest["item"]
-    scope_scores = manager_q12_scores(df).set_index("item")
-    brief["focus"] = {"item": item, "label": ITEM_LABELS[item],
-                      "team": round(float(lowest["value"]), 2),
-                      "company": round(float(scope_scores.loc[item, "value"]), 2),
-                      "linked_outcomes": []}
-    current = prepare(team_df)
-    if "wave" in current:
-        current = current.loc[current["wave"].eq(latest_wave(current))]
-    brief["employees"] = int(current["employee_id"].nunique()) if "employee_id" in current else len(current)
-    brief["q12_average"] = round(float(current[INDEX].mean()), 2)
-    strongest = scores.sort_values(["value", "item"], ascending=[False, True]).head(2)
-    brief["strengths"] = [{"item": row["item"], "label": ITEM_LABELS[row["item"]],
-                           "team": round(float(row["value"]), 2),
-                           "company": round(float(scope_scores.loc[row["item"], "value"]), 2)}
-                          for _, row in strongest.iterrows()]
-    brief["strengths_heading"] = "Highest-scoring questions in the latest survey"
-    brief["survey_wave"] = wave_label(latest_wave(current))
-    brief["outcomes_wave"] = wave_label(model_wave(team_df))
-    brief["focus_basis"] = "lowest reportable Q12 average in the latest survey"
-    brief["actions"] = ACTION_LIBRARY[item]["actions"]
-    brief["questions"] = ACTION_LIBRARY[item]["questions"]
-    return brief
 
 
 def _manager_q12_filter(items, action, item=None):
@@ -303,16 +252,10 @@ def act(df):
                     st.session_state["manager_coach_expanded"] = not expanded
             if note and st.session_state["manager_coach_expanded"]:
                 if note["source"] == "ai":
-                    ai, verified = st.tabs(["AI coaching note", "Verified brief"])
-                    with ai:
-                        st.markdown(scope_words(note["text"]))
-                        st.caption("Written by AI from the verified brief; every number was checked against it.")
-                    with verified:
-                        st.markdown(scope_words(brief_markdown(brief)))
+                    st.markdown(scope_words(note["text"]))
+                    st.caption("AI-written coaching note from verified team results; every number was checked.")
                 else:
-                    st.markdown(scope_words(brief_markdown(brief)))
-                    reason = note.get("reason") or "The AI-written version was unavailable."
-                    st.caption(f"Verified coaching brief from the application. {reason}")
+                    st.info("AI coaching note is temporarily unavailable. Please try again.")
     with st.container(border=True):
         _manager_q12_chart(df)
 
@@ -481,15 +424,105 @@ def trust():
 
 def tools(df):
     from src.tools.action_tools import resources_for, links_markdown, DISCLAIMER
-    st.subheader("Team action resources", anchor=False)
-    st.caption("Resources for the teams you manage. Chat and board-deck exports are not available in this view.")
+    from src.ask_ai_workspace import render_board_deck, render_chat
+    from src.tools.agent_dialogue import conversation_binding, conversation_for
+    from src.tools.analyst_catalog import AnalystContext, EvidenceUnavailable
+    from src.tools.financial import Assumptions
+    from src.tools.manager_deck import seed_manager_deck
+    from src.tools.result_contract import CONTRACT_VERSION, RULE_VERSIONS
+
     teams = team_scorecard(df, st.session_state.get("uploaded_analysis"))
-    items = list(dict.fromkeys(teams["focus_item"])) if not teams.empty else []
-    for item in items or [None]:
-        if item:
-            st.markdown(f"**{ITEM_LABELS.get(item, item)}**")
-        st.markdown(links_markdown(resources_for(item)))
-    st.caption(DISCLAIMER)
+    available = tuple(sorted(teams["team_id"].astype(str).unique()))
+    selected = st.session_state.get("selected_manager_scope")
+    active_team = (
+        selected if selected in available else
+        available[0] if len(available) == 1 else None)
+
+    if active_team is None:
+        st.info(
+            "Select one of your authorized teams in the sidebar to use Ask AI "
+            "and build its Board deck.")
+        resource_tab = st.tabs(["Resources"])[0]
+        with resource_tab:
+            items = list(dict.fromkeys(
+                teams["focus_item"])) if not teams.empty else []
+            for item in items or [None]:
+                if item:
+                    st.markdown(f"**{ITEM_LABELS.get(item, item)}**")
+                st.markdown(links_markdown(resources_for(item)))
+            st.caption(DISCLAIMER)
+        return
+
+    assumptions = (
+        st.session_state.get("assumptions")
+        or Assumptions(headcount=len(df)))
+    user_id = st.session_state.get("user_id") or st.session_state.get("manager_id")
+    upload_signature = (
+        st.session_state.get("upload_signature")
+        or f"manager-session:{user_id}:{len(df)}")
+    scope_signature = (
+        st.session_state.get("scope_signature")
+        or f"{upload_signature}:{active_team}")
+    ctx = AnalystContext(
+        df=df,
+        analysis=st.session_state.get("uploaded_analysis"),
+        change=st.session_state.get("change_analysis"),
+        assumptions=assumptions,
+        user_id=user_id or "",
+        role=MANAGER,
+        upload_signature=upload_signature,
+        scope_signature=scope_signature,
+        manager_id=st.session_state.get("manager_id"),
+        selected_team=active_team,
+        health_report=st.session_state.get("health_report"),
+    )
+    binding = conversation_binding(
+        st.session_state, team_id=active_team,
+        priority_wave=latest_wave(df), reportability=latest_responses(df),
+        assumptions_signature=repr(assumptions))
+    binding = (*binding, (CONTRACT_VERSION, tuple(sorted(RULE_VERSIONS.items()))))
+    dialogue = conversation_for(st.session_state, binding)
+    try:
+        seed_manager_deck(dialogue, ctx)
+    except Exception:
+        # The transactional seeder leaves no partial default deck. Keep the
+        # authorized Tools page usable and allow a later rerun to retry.
+        st.info("The default Board deck is temporarily unavailable. You can try again later.")
+
+    chat_tab, deck_tab, resource_tab = st.tabs(
+        ["Ask AI", "Board deck", "Resources"])
+    with chat_tab:
+        st.caption(
+            f"Discussing Team {active_team}. Answers and artifacts use only "
+            "this account's current authorized, reportable results.")
+        render_chat(
+            ctx, dialogue,
+            welcome=(
+                "Ask about this team's engagement, Q12 questions, observed "
+                "changes, valid forecasts, or the same coaching basis used in Act. "
+                "I separate observed evidence, modeled estimates, and suggested actions."),
+            examples=[
+                "What should I discuss with this team first?",
+                "Create a line chart of average Q12 across surveys.",
+                "What changed in the latest two surveys?",
+                "Add the Q12 trend chart to the Board deck.",
+            ],
+            input_placeholder="Ask about this authorized team...",
+            key_prefix="manager_ask_ai",
+        )
+    with deck_tab:
+        render_board_deck(
+            ctx, dialogue,
+            file_name=f"team_{active_team}_engagement_deck.pdf")
+    with resource_tab:
+        st.subheader("Team action resources", anchor=False)
+        items = list(dict.fromkeys(
+            teams["focus_item"])) if not teams.empty else []
+        for item in items or [None]:
+            if item:
+                st.markdown(f"**{ITEM_LABELS.get(item, item)}**")
+            st.markdown(links_markdown(resources_for(item)))
+        st.caption(DISCLAIMER)
 
 
 def render(entry):

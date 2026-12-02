@@ -108,7 +108,7 @@ def build_pages(role=None):
         pages[section] = []
 
         for entry in entries:
-            common = dict(title=entry["title"], icon=entry["icon"],
+            common = dict(title=entry.get("nav_label", entry["title"]), icon=entry["icon"],
                           default=entry.get("default", False))
             views = [_view(v) for v in entry["views"]]
 

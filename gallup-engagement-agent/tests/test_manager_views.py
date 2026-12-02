@@ -30,8 +30,15 @@ def test_manager_pages_render_aggregates_only():
             assert len(at.dataframe) == 1
         else:
             assert not at.dataframe
-        assert not at.get("download_button")
-        assert not at.chat_input
+        if title == "Tools":
+            assert at.get("download_button")
+            assert at.chat_input
+            assert any(tab.label == "Ask AI" for tab in at.tabs)
+            assert any(tab.label == "Board deck" for tab in at.tabs)
+            assert any(tab.label == "Resources" for tab in at.tabs)
+        else:
+            assert not at.get("download_button")
+            assert not at.chat_input
         assert not at.segmented_control
         assert not any("unavailable for the selected" in e.value for e in at.info)
         if title == "Overview":
@@ -40,6 +47,18 @@ def test_manager_pages_render_aggregates_only():
             assert at.metric[0].value.endswith("%")
         if title == "Act":
             assert any(b.label == "Generate Manager Coaching Note" for b in at.button)
+
+
+def test_manager_tools_has_chat_deck_and_resources():
+    at = AppTest.from_function(
+        manager_page, args=("Tools", 8, "T0"), default_timeout=60).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.chat_input
+    assert at.get("download_button")
+    labels = [tab.label for tab in at.tabs]
+    assert labels == ["Ask AI", "Board deck", "Resources"]
+    assert any("Team action resources" in item.value for item in at.subheader)
+    assert "T0" in at.session_state["selected_manager_scope"]
 
 
 def test_single_team_coach_and_privacy():
@@ -103,14 +122,27 @@ def test_manager_coaching_note_can_collapse_and_reopen():
     assert not at.exception
     assert at.session_state["manager_coach_expanded"]
     assert not at.button(key="manager_coach_toggle").disabled
-    assert any("Verified coaching brief from the application" in c.value for c in at.caption)
+    assert any("AI coaching note is temporarily unavailable" in i.value for i in at.info)
+    assert not any("verified fallback" in m.value for m in at.markdown)
     at.button(key="manager_coach_toggle").click().run()
     assert not at.session_state["manager_coach_expanded"]
-    assert not any("Verified coaching brief from the application" in c.value for c in at.caption)
+    assert not any("AI coaching note is temporarily unavailable" in i.value for i in at.info)
     at.button(key="manager_coach_toggle").click().run()
     assert at.session_state["manager_coach_expanded"]
-    assert any("Verified coaching brief from the application" in c.value for c in at.caption)
+    assert any("AI coaching note is temporarily unavailable" in i.value for i in at.info)
     assert not at.exception
+
+
+def test_manager_accepted_ai_note_has_no_visible_brief():
+    at = AppTest.from_function(manager_page, args=("Act", 8, "T0"), default_timeout=30)
+    at.session_state["coach_notes"] = {
+        (None, "T0"): {"source": "ai", "text": "Discuss this team's current focus."}
+    }
+    at.run()
+    assert not at.exception
+    assert any("Discuss this team's current focus." in m.value for m in at.markdown)
+    assert not any(t.label == "Verified brief" for t in at.tabs)
+    assert not any("AI coaching note is temporarily unavailable" in i.value for i in at.info)
 
 
 def test_manager_change_table_uses_its_selected_waves():

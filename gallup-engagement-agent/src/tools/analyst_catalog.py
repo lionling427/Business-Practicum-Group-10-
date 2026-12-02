@@ -16,6 +16,7 @@ from src.tools.dashboard import heatmap_projection, kpi_tiles, latest_responses,
 from src.tools.financial import Assumptions, current_costs, department_costs, engagement_value
 from src.tools.insights import ITEM_LABELS, MIN_TEAM_SIZE, PRIORITY_SHARE, Q12_ITEMS, WORKDAYS_PER_YEAR, analysis_frame, dollar_impact, manager_brief, team_scorecard
 from src.tools.longitudinal import INDEX, explain_team_change, item_change, survey_waves, team_change
+from src.tools.manager_basis import manager_coaching_brief
 from src.tools.prediction import employee_risk_by_group, forecast_engagement, team_risk
 from src.tools.priorities import factor_value, factor_value_range
 from src.tools.recommendations import productivity_levers, team_plans
@@ -112,7 +113,7 @@ def _result(ctx, operation, args, *, measure, unit, wave=None, n=None, rows=None
             values=None, rule, source, quality="reportable", missing=None,
             assumptions=None, caveat="", evidence_type="observed measure",
             availability="available", ranking_basis=None, decision_cap=None,
-            display_limit=None, model_state=None):
+            display_limit=None, model_state=None, chart=None):
     definition = rule_for(operation, args)
     if availability == "available" and missing:
         availability = "partial"
@@ -135,6 +136,7 @@ def _result(ctx, operation, args, *, measure, unit, wave=None, n=None, rows=None
               "selected_team": ctx.selected_team,
               "availability": availability, "ranking_basis": ranking_basis,
               "decision_cap": decision_cap, "display_limit": display_limit,
+              "chart": _jsonable(chart),
               "rule_id": definition.rule_id, "rule_version": definition.version,
               "binding": binding, "verdict": verdict(availability, ranking_basis=ranking_basis,
                                                       rule_id=definition.rule_id),
@@ -199,10 +201,41 @@ def available_catalog(ctx):
     measures = [m for m in MEASURES if m not in outcome_columns or (
         outcome_columns[m] in model_data and
         pd.to_numeric(model_data[outcome_columns[m]], errors="coerce").notna().any())]
-    return {"operations": OPERATIONS, "measures": measures,
+    operations = dict(OPERATIONS)
+    unavailable_operations = {}
+    if ctx.strengths_data is None:
+        for name in ("strengths", "strengths_pilot"):
+            operations.pop(name, None)
+            unavailable_operations[name] = "No authorized strengths source is supplied."
+    if ctx.analysis is None:
+        for name in ("findings", "recommendation_levers"):
+            operations.pop(name, None)
+            unavailable_operations[name] = "No current tested outcome analysis is available."
+    try:
+        forecast_status = forecast_engagement(
+            ctx.df, "team_id" if ctx.selected_team else None, ctx.selected_team)
+    except (KeyError, TypeError, ValueError):
+        forecast_status = {"available": False}
+    if not forecast_status.get("available"):
+        operations.pop("forecast", None)
+        unavailable_operations["forecast"] = "A reportable forecast is unavailable for this scope."
+    if ctx.role == MANAGER or ctx.selected_team:
+        for name in ("overview_tiles", "overview_scorecard", "financial_receipt",
+                     "financial_scenario", "scenario", "recommendation_levers",
+                     "findings", "group_risk", "data_health", "audit_summary",
+                     "analytical_traps", "strengths_pilot", "rank_teams", "section"):
+            operations.pop(name, None)
+    if ctx.role == MANAGER:
+        operations.pop("team_evidence", None)
+        operations.pop("strengths", None)
+        operations["methodology"] = "Engagement and forecast methods available to this Manager scope"
+        operations["q12_items"] = "Reportable Q12 scores in authorized teams, ranked by score or authorized-scope gap"
+        operations["series"] = "Reportable measures for authorized teams and waves; no company comparison"
+    return {"operations": operations, "unavailable_operations": unavailable_operations,
+            "measures": measures,
             "waves": [_jsonable(v) for v in ctx.df["wave"].dropna().unique()] if "wave" in columns else [],
-            "scope": ("selected reportable team and company comparison" if ctx.selected_team else
-                      "authorized teams" if ctx.role == MANAGER else
+            "scope": ("authorized Manager team only; no company comparison" if ctx.role == MANAGER else
+                      "selected reportable team and company comparison" if ctx.selected_team else
                       "company, department, reportable teams"),
             "selected_team": ctx.selected_team,
             "limit": f"No individual results; team and team-item cells require {MIN_TEAM_SIZE} nonmissing respondents."}
@@ -398,6 +431,8 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
             raise EvidenceUnavailable("This conversation is bound to one team; use a wave series.")
         if ctx.role == MANAGER and group_by == "department":
             raise EvidenceUnavailable("Department results are outside this account's scope.")
+        if ctx.role == MANAGER and args.get("compare_to") == "company":
+            raise EvidenceUnavailable("Company comparisons are outside Manager scope.")
         if group_by == "wave":
             data = _respondents(ctx.df)
             if ctx.selected_team:
@@ -443,6 +478,9 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                        wave=args.get("wave", "available waves" if group_by == "wave" else latest_wave(ctx.df)),
                        rows=rows, rule=f"Existing {measure} calculation grouped by {group_by}",
                        source=MEASURES[measure][2],
+                       chart={"chart_type": "line" if group_by == "wave" else "bar",
+                              "x": group_by, "y": "value",
+                              "color": "scope" if compare_company else None},
                        caveat="Only groups with at least five respondents are shown; descriptive results are not causal.")
     if operation == "q12_items":
         scope = str(args.get("scope", "team" if ctx.selected_team else "company"))
@@ -493,8 +531,13 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                        rule=f"Item means ranked by {basis}; negative gap is below {'authorized manager scope' if ctx.role == MANAGER else 'company'}",
                        caveat="Descriptive scores; Team drill-down Priority has a separate rule.",
                        source="Team drill-down" if scope == "team" else "Overview",
-                       ranking_basis="q12_descriptive", display_limit=limit)
+                       ranking_basis="q12_descriptive", display_limit=limit,
+                       chart={"chart_type": "bar", "x": "item", "y": "score"})
     if operation == "team_evidence":
+        if ctx.role == MANAGER:
+            raise EvidenceUnavailable(
+                "Company-based Priority and Needs attention rules are outside "
+                "Manager scope; use team engagement, change, forecast, or Coach evidence.")
         team = str(args.get("team_id") or ctx.selected_team or "").upper()
         data, _ = _wave_frame(ctx)
         _group(ctx, data, "team", team)
@@ -509,13 +552,20 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                        evidence_type="observed rule and separate modeled risk")
     if operation == "coach_basis":
         team = str(args.get("team_id") or ctx.selected_team or "").upper()
-        data, _ = _wave_frame(ctx, model_wave(ctx.df))
+        data, focus_wave = _wave_frame(ctx, latest_wave(ctx.df))
         _group(ctx, data, "team", team)
-        brief = manager_brief(ctx.df, team, ctx.analysis)
+        brief = (manager_coaching_brief(ctx.df, team, ctx.analysis)
+                 if ctx.role == MANAGER else
+                 manager_brief(ctx.df, team, ctx.analysis))
         return _result(ctx, operation, args, measure="suggested practices", unit="proposal",
-                       wave=model_wave(ctx.df), n=brief["employees"],
+                       wave=focus_wave, n=brief.get("focus_respondents", brief["employees"]),
                        values={"focus": brief["focus"], "actions": brief["actions"],
                                "questions": brief["questions"], "goal": args.get("goal"),
+                                "focus_survey_wave": focus_wave,
+                                "focus_respondents": brief.get("focus_respondents", brief["employees"]),
+                                "outcomes_wave": brief.get("outcomes_wave"),
+                                "outcomes_state": "available" if brief.get("outcomes") else "unavailable",
+                                "risk_state": "available" if brief.get("risk") else "unavailable",
                                "comparison_population": "authorized manager scope" if ctx.role == MANAGER else "company"},
                        rule="Manager Coach focus and project-written ACTION_LIBRARY",
                        caveat="Discuss and test these practices; they are not proven remedies or externally prescribed. Manager baselines use only authorized teams.",
@@ -1069,6 +1119,17 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                            rule="Existing backtested forecast requires sufficient reportable waves",
                            source="Predictions & Risk", availability="unassessable",
                            model_state="insufficient_history", evidence_type="prediction")
+        chart_rows = _jsonable(result["history"])
+        chart_rows.append({
+            "wave": _jsonable(result["next_wave"]),
+            "mean": _jsonable(result["forecast"]),
+            "size": None,
+            "is_forecast": True,
+            "low": _jsonable(result["low"]),
+            "high": _jsonable(result["high"]),
+        })
+        for row in chart_rows[:-1]:
+            row["is_forecast"] = False
         return _result(ctx, operation, args, measure="next-wave Q12 forecast",
                        unit="Q12 points", wave=result["next_wave"],
                        n=int(result["history"].iloc[-1]["size"]),
@@ -1077,9 +1138,10 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                                "high": result["high"], "method": result["method"],
                                "backtest_mae": result["backtest_mae"],
                                "n_waves": result["n_waves"]},
-                       rows=result["history"],
+                       rows=chart_rows,
                        rule="Backtested trend versus last-value method; lower error wins",
                        source="Predictions & Risk",
+                       chart={"chart_type": "line", "x": "wave", "y": "mean"},
                        caveat="Forecast with an uncertainty interval, not a guaranteed outcome.",
                        evidence_type="prediction")
     if operation == "methodology":

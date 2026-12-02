@@ -1,4 +1,4 @@
-"""Offline checks for the HR selected-team Ask AI handoff."""
+"""Offline checks for the HR and CEO/CFO selected-team Ask AI handoff."""
 
 import json
 from unittest.mock import patch
@@ -8,6 +8,7 @@ import pytest
 
 import src.agent as agent
 import src.tools.team_followups as followups
+from src.auth import CEO_CFO, HR, MANAGER
 from src.tools.agent_context import UnverifiedAnswerError, public_answer_failure
 from src.tools.dashboard import team_watchlist
 from src.tools.agent_dialogue import conversation_binding, conversation_for, prepare_turn, remember_turn
@@ -21,8 +22,9 @@ def _record(team_id="T000", data=None):
         return followups.build_team_record(data, None, team_id)
 
 
-def test_handoff_carries_only_identifiers_and_filters():
-    state = {"authenticated": True, "role": "HR", "upload_signature": "upload-A"}
+@pytest.mark.parametrize("role", [HR, CEO_CFO])
+def test_handoff_carries_only_identifiers_and_filters(role):
+    state = {"authenticated": True, "role": role, "upload_signature": "upload-A"}
     followups.start_team_handoff(state, "T000", "upload-A")
     handoff = state[followups.HANDOFF_KEY]
     assert handoff["team_id"] == "T000"
@@ -33,14 +35,15 @@ def test_handoff_carries_only_identifiers_and_filters():
     assert followups.current_team_handoff(state) == "T000"
 
 
-def test_team_link_accepts_only_current_hr_upload():
-    state = {"authenticated": True, "role": "HR", "upload_signature": "upload-A",
+@pytest.mark.parametrize("role", [HR, CEO_CFO])
+def test_team_link_accepts_only_current_eligible_upload(role):
+    state = {"authenticated": True, "role": role, "upload_signature": "upload-A",
              "upload_identity": "session-upload-A", "uploaded_data": _priority_fixture(12, 2)}
     assert followups.accept_team_link(state, "T000", "session-upload-A")
     assert followups.current_team_handoff(state) == "T000"
     assert state[followups.HANDOFF_KEY]["team_id"] == "T000"
 
-    for change in ({"upload_identity": "session-upload-B"}, {"role": "MANAGER"},
+    for change in ({"upload_identity": "session-upload-B"}, {"role": MANAGER},
                    {"authenticated": False}, {"upload_signature": None}):
         candidate = dict(state)
         candidate.update(change)

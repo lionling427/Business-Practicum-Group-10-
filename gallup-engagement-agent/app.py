@@ -203,6 +203,8 @@ with st.sidebar:
                     st.error("No teams are associated with this Manager ID in the uploaded dataset.")
                     st.stop()
                 choices = [ALL_MY_TEAMS, *teams]
+                if new_upload and len(teams) == 1:
+                    st.session_state["selected_manager_scope"] = teams[0]
                 if st.session_state.get("selected_manager_scope") not in choices:
                     st.session_state["selected_manager_scope"] = ALL_MY_TEAMS
                 selected = st.selectbox("Team", choices, key="selected_manager_scope")
@@ -219,7 +221,10 @@ with st.sidebar:
                 for key in SESSION_DATA_KEYS:
                     st.session_state.pop(key, None)
                 for key in ("messages", "pending_question", "example_pills", "watchlist_table",
-                            "watch_department", "forecast_scope", "risk_group"):
+                            "watch_department", "forecast_scope", "risk_group",
+                            "manager_ask_ai_examples", "manager_ask_ai_pending",
+                            "deck_slide_to_update",
+                            "deck_update_artifact"):
                     st.session_state.pop(key, None)
 
                 # Data health: errors stop the analysis; an outcome whose data

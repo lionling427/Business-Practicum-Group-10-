@@ -53,6 +53,25 @@ def _rows(result):
     return rows
 
 
+def _forecast_frame(result, spec):
+    if result.get("operation") != "forecast":
+        return None
+    if spec.get("chart_type") != "line" or spec.get("x") != "wave" or spec.get("y") != "mean":
+        raise ArtifactError("Forecasts require an observed-history and predicted-value chart.")
+    frame = pd.DataFrame(_rows(result))
+    required = {"wave", "mean", "is_forecast", "low", "high"}
+    if not required.issubset(frame) or frame["is_forecast"].fillna(False).sum() != 1:
+        raise ArtifactError("A forecast chart needs one identifiable predicted value.")
+    if frame["mean"].isna().any():
+        raise ArtifactError("The forecast chart contains unavailable values.")
+    predicted = frame.loc[frame["is_forecast"].astype(bool)].iloc[0]
+    low, high, mean = predicted["low"], predicted["high"], predicted["mean"]
+    if pd.notna(low) != pd.notna(high) or (pd.notna(low) and
+                                         not float(low) <= float(mean) <= float(high)):
+        raise ArtifactError("The forecast interval cannot be displayed faithfully.")
+    return frame
+
+
 def create_artifact(thread, *, kind, result_id, title="", chart_type="bar",
                     x=None, y=None, color=None):
     result = _result(thread, result_id)
@@ -71,6 +90,7 @@ def create_artifact(thread, *, kind, result_id, title="", chart_type="bar",
         if frame[y].isna().any():
             raise ArtifactError("The selected series has unavailable values.")
         spec.update(chart_type=chart_type, x=x, y=y, color=color)
+        _forecast_frame(result, spec)
     if len(workspace(thread)["artifacts"]) >= MAX_ARTIFACTS:
         raise ArtifactError("This conversation has reached its artifact limit.")
     ident = hashlib.sha256(json.dumps([kind, result_id, spec, len(workspace(thread)["artifacts"])],
@@ -105,6 +125,7 @@ def revise_artifact(thread, artifact_id, *, title=None, chart_type=None, x=None,
                 spec["y"] not in frame or not pd.api.types.is_numeric_dtype(frame[spec["y"]]) or
                 (spec.get("color") is not None and spec["color"] not in frame)):
             raise ArtifactError("Those axes or chart type are not supported by this result.")
+        _forecast_frame(result, spec)
     version = len(artifact["versions"]) + 1
     version_id = hashlib.sha256(json.dumps([artifact_id, version, spec],
                                             sort_keys=True).encode()).hexdigest()[:16]
@@ -120,6 +141,27 @@ def render_chart(thread, artifact):
     result = _result(thread, artifact["result_id"])
     spec = artifact["spec"]
     frame = pd.DataFrame(_rows(result))
+    forecast = _forecast_frame(result, spec)
+    if forecast is not None:
+        observed = forecast.loc[~forecast["is_forecast"].astype(bool)]
+        predicted = forecast.loc[forecast["is_forecast"].astype(bool)]
+        history = alt.Chart(observed).mark_line(point=True, color="#2F6B3F").encode(
+            x=alt.X("wave:N", title="Survey / forecast horizon"),
+            y=alt.Y("mean:Q", title="Average Q12 (Q12 points)"),
+            tooltip=["wave:N", "mean:Q", "size:Q"])
+        point = alt.Chart(predicted).mark_point(filled=True, size=100, color="#8C2A3A").encode(
+            x="wave:N", y="mean:Q",
+            tooltip=[alt.Tooltip("wave:N", title="Predicted wave"),
+                     alt.Tooltip("mean:Q", title="Predicted average Q12"),
+                     alt.Tooltip("low:Q", title="Interval low"),
+                     alt.Tooltip("high:Q", title="Interval high")])
+        interval = alt.Chart(predicted).mark_rule(color="#8C2A3A", strokeWidth=2).encode(
+            x="wave:N", y="low:Q", y2="high:Q")
+        label = alt.Chart(predicted).mark_text(align="left", dx=9, dy=-8,
+                                               color="#8C2A3A").encode(
+            x="wave:N", y="mean:Q", text=alt.value("Predicted"))
+        return (history + interval + point + label).properties(
+            title=spec["title"], height=300)
     x, y = spec["x"], spec["y"]
     mark = {"bar": alt.Chart(frame).mark_bar(),
             "line": alt.Chart(frame).mark_line(point=True),
@@ -141,7 +183,26 @@ def _chart_png(thread, artifact):
     frame = pd.DataFrame(_rows(result))
     x, y = spec["x"], spec["y"]
     fig, ax = plt.subplots(figsize=(7, 4))
-    if spec.get("color"):
+    forecast = _forecast_frame(result, spec)
+    if forecast is not None:
+        observed = forecast.loc[~forecast["is_forecast"].astype(bool)]
+        predicted = forecast.loc[forecast["is_forecast"].astype(bool)].iloc[0]
+        x_labels = forecast["wave"].astype(str).tolist()
+        ax.plot(range(len(observed)), observed["mean"].astype(float), marker="o",
+                color="#2F6B3F", label="Observed surveys")
+        position = len(x_labels) - 1
+        mean = float(predicted["mean"])
+        low, high = predicted.get("low"), predicted.get("high")
+        if pd.notna(low) and pd.notna(high):
+            ax.errorbar([position], [mean], yerr=[[mean - float(low)], [float(high) - mean]],
+                        fmt="o", color="#8C2A3A", capsize=5, label="Predicted with interval")
+        else:
+            ax.scatter([position], [mean], color="#8C2A3A", label="Predicted")
+        ax.set_xticks(range(len(x_labels)), x_labels)
+        ax.set_xlabel("Survey / forecast horizon")
+        ax.legend()
+        ax.set_title(f"Predicted {x_labels[-1]}")
+    elif spec.get("color"):
         if spec["chart_type"] == "bar":
             frame.pivot(index=x, columns=spec["color"], values=y).plot.bar(ax=ax)
         else:
@@ -259,8 +320,18 @@ def deck_slides(thread, *, ctx=None):
         elif pinned["kind"] == "chart":
             base["chart"] = _chart_png(thread, pinned)
         else:
-            base["bullets"].append(json.dumps(result["values"] or result["rows"][:3],
-                                              default=str)[:600])
+            values = result.get("values") or {}
+            focus = values.get("focus") if isinstance(values, dict) else None
+            if isinstance(focus, dict):
+                base["bullets"].append(
+                    f"Suggested discussion focus: {focus.get('label', 'Q12 item')} "
+                    f"({focus.get('item', 'item unavailable')}).")
+            elif isinstance(values, dict) and isinstance(values.get("value"), (int, float)):
+                base["bullets"].append(
+                    f"{result['measure']}: {values['value']:,.2f} {result['unit']}.")
+            else:
+                base["bullets"].append(result.get("verdict") or
+                                       "See the current authorized app result for details.")
         slides.append(base)
     return slides
 

@@ -7,18 +7,22 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from src.auth import HR, MANAGER
+from src.auth import CEO_CFO, HR, MANAGER
 from src.tools.agent_dialogue import conversation_binding, conversation_for
 from src.tools.analyst_artifacts import (
     ArtifactError, create_artifact, deck_slides, edit_deck, preview_and_pdf,
-    remember_result, revise_artifact, workspace,
+    remember_result, render_chart, revise_artifact, workspace,
 )
 from src.tools.analyst_catalog import (
     AnalystContext, EvidenceUnavailable, available_catalog, execute,
 )
-from src.tools.analyst_runtime import run_turn
+from src.tools.analyst_runtime import (
+    _issue_code, _issue_message, _request_issues, _request_spec, run_turn,
+)
 from src.tools.financial import Assumptions
 from src.tools.insights import manager_brief
+from src.tools.manager_basis import manager_coaching_brief
+from src.tools.manager_deck import seed_manager_deck
 
 
 def data():
@@ -82,6 +86,8 @@ def test_manager_scope_and_financial_gate():
         execute(ctx, "metrics", {"scope": "team", "id": "T002"})
     with pytest.raises(EvidenceUnavailable):
         execute(ctx, "financial_receipt", {"measure": "total_people_cost"})
+    with pytest.raises(EvidenceUnavailable, match="outside Manager scope"):
+        execute(ctx, "team_evidence", {"team_id": "T001"})
     result = execute(ctx, "q12_items", {"scope": "team", "id": "T001"})
     assert "company_score" not in result["rows"][0]
     assert "authorized_scope_score" in result["rows"][0]
@@ -94,6 +100,14 @@ def test_plan_basis_matches_manager_coach_for_same_team():
     assert basis["values"]["focus"] == coach["focus"]
     assert basis["values"]["actions"] == coach["actions"]
     assert "not proven" in basis["caveat"]
+
+
+def test_manager_plan_basis_matches_act_focus_and_actions():
+    ctx = replace(context(role=MANAGER), selected_team="T001")
+    basis = execute(ctx, "coach_basis", {"team_id": "T001"})
+    act = manager_coaching_brief(ctx.df, "T001", ctx.analysis)
+    assert basis["values"]["focus"] == act["focus"]
+    assert basis["values"]["actions"] == act["actions"]
 
 
 def test_receipt_and_held_out_series():
@@ -302,6 +316,112 @@ def test_multiturn_chart_revision_and_two_custom_decks():
     assert len(workspace(thread)["decks"]) == 2
 
 
+def test_selected_team_attention_intent_requires_team_evidence():
+    ctx, thread = context(team="T001"), {}
+    client = scripted_client(model_message(
+        content="Needs attention and Priority are separate current team signals."))
+    reply = run_turn(
+        ctx, thread, "Why does this team need attention?", client=client)
+    assert reply["mode"] == "ai"
+    assert [result["operation"] for result in reply["results"]] == [
+        "team_evidence"]
+    assert "needs attention" in reply["answer"].casefold()
+
+
+def test_irrelevant_team_attention_answer_uses_team_evidence_fallback():
+    ctx, thread = context(team="T001"), {}
+    client = scripted_client(
+        model_message(content="Here are Q12 scores by wave."),
+        model_message(content="The trend has five points."))
+    reply = run_turn(
+        ctx, thread, "Why does this team need attention?", client=client)
+    assert reply["mode"] == "verified"
+    assert reply["results"][0]["operation"] == "team_evidence"
+    assert "needs attention" in reply["answer"].casefold()
+    assert "q12 scores by wave" not in reply["answer"].casefold()
+
+
+def test_selected_team_chart_intent_creates_artifact_without_model_tool_call():
+    ctx, thread = context(team="T001"), {}
+    client = scripted_client(model_message(
+        content="I created the reportable Q12 line chart."))
+    reply = run_turn(
+        ctx, thread,
+        "Create a line chart of average Q12 for this team over the surveys.",
+        client=client)
+    assert reply["mode"] == "ai"
+    assert reply["results"][0]["operation"] == "series"
+    assert len(reply["artifacts"]) == 1
+    artifact = workspace(thread)["artifacts"][reply["artifacts"][0]]
+    assert artifact["spec"]["chart_type"] == "line"
+    assert artifact["spec"]["x"] == "wave"
+    assert artifact["spec"]["y"] == "value"
+
+
+def test_chart_survives_failed_explanation_verification():
+    ctx, thread = context(team="T001"), {}
+    client = scripted_client(
+        model_message(content="The chart proves the score is 999."),
+        model_message(content="The verified score is 998."))
+    reply = run_turn(
+        ctx, thread,
+        "Create a line chart of average Q12 for this team over the surveys.",
+        client=client)
+    assert reply["mode"] == "verified"
+    assert len(reply["artifacts"]) == 1
+    assert reply["artifacts"][0] in workspace(thread)["artifacts"]
+    assert "created the requested chart" in reply["answer"].casefold()
+
+
+def test_forecast_result_appends_existing_prediction_for_generic_chart():
+    base = data().loc[lambda frame: frame["wave"].eq(1)].copy()
+    frame = pd.concat([
+        base.assign(
+            wave=wave,
+            **{f"Q{i:02d}": base[f"Q{i:02d}"] + wave * 0.05
+               for i in range(1, 13)})
+        for wave in range(1, 6)
+    ], ignore_index=True)
+    ctx = context(team="T001", frame=frame)
+    result = execute(
+        ctx, "forecast", {"group": "team_id", "value": "T001"})
+    assert result["availability"] == "available"
+    assert len(result["rows"]) == 6
+    assert result["rows"][-1]["is_forecast"]
+    assert result["rows"][-1]["mean"] == result["values"]["forecast"]
+    thread = {}
+    remember_result(thread, result)
+    artifact = create_artifact(
+        thread, kind="chart", result_id=result["result_id"],
+        chart_type="line", x="wave", y="mean")
+    assert render_chart(thread, artifact).to_dict()
+    dialogue = {}
+    client = scripted_client(model_message(
+        content="I created the Q12 history chart with the next-wave estimate."))
+    reply = run_turn(
+        ctx, dialogue,
+        "Create a line chart of average Q12 over five surveys and add a sixth predicted survey.",
+        client=client)
+    assert reply["results"][0]["operation"] == "forecast"
+    assert len(reply["artifacts"]) == 1
+
+
+def test_manager_default_deck_is_current_team_only_and_exportable():
+    ctx = replace(context(role=MANAGER), selected_team="T001")
+    thread = {}
+    deck = seed_manager_deck(thread, ctx)
+    assert deck["name"] == "Team T001 Board deck"
+    assert deck["slides"]
+    assert all(
+        workspace(thread)["results"][artifact["result_id"]]["selected_team"]
+        == "T001"
+        for artifact in workspace(thread)["artifacts"].values())
+    previews, pdf = preview_and_pdf(thread, ctx=ctx)
+    assert previews and pdf.startswith(b"%PDF")
+    with pytest.raises(ArtifactError):
+        preview_and_pdf(thread, ctx=replace(ctx, selected_team="T002"))
+
+
 def test_stale_wave_and_missing_outcomes_are_specific():
     ctx = context()
     with pytest.raises(EvidenceUnavailable, match="wave"):
@@ -324,6 +444,237 @@ def test_held_out_change_forecast_and_methodology_queries():
     unavailable = execute(ctx, "forecast", {})
     assert unavailable["availability"] == "unassessable"
     assert "at least" in unavailable["values"]["reason"]
+
+
+def test_coach_focus_uses_latest_survey_even_when_model_wave_is_older():
+    frame = data()
+    latest = frame["wave"].eq(2)
+    frame.loc[latest, ["left_voluntarily_12m", "unplanned_absence_days_6m",
+                       "performance_rating"]] = float("nan")
+    ctx = replace(context(role=MANAGER, frame=frame), selected_team="T001")
+    result = execute(ctx, "coach_basis", {"team_id": "T001"})
+    assert result["wave"] == 2
+    assert result["model_wave"] == 1
+    assert result["respondents"] == 6
+    assert result["values"]["focus_respondents"] == 6
+    assert result["values"]["focus_survey_wave"] == 2
+    assert result["values"]["outcomes_wave"] in {None, "wave 1"}
+
+
+def test_latest_coach_focus_survives_absent_older_model_team():
+    frame = data()
+    frame = frame.loc[~(frame["wave"].eq(1) & frame["team_id"].eq("T001"))].copy()
+    latest = frame["wave"].eq(2)
+    frame.loc[latest, ["left_voluntarily_12m", "unplanned_absence_days_6m",
+                       "performance_rating"]] = float("nan")
+    ctx = replace(context(role=MANAGER, frame=frame), selected_team="T001")
+    result = execute(ctx, "coach_basis", {"team_id": "T001"})
+    assert result["wave"] == 2
+    assert result["respondents"] == 6
+
+
+def test_coach_focus_item_reporting_is_independent_of_outcome_wave_size():
+    frame = data()
+    frame = frame.loc[~(frame["wave"].eq(1) & frame["team_id"].eq("T001") &
+                        frame["employee_id"].isin(["T001-4", "T001-5"]))].copy()
+    latest = frame["wave"].eq(2)
+    frame.loc[latest, ["left_voluntarily_12m", "unplanned_absence_days_6m",
+                       "performance_rating"]] = float("nan")
+    ctx = replace(context(role=MANAGER, frame=frame), selected_team="T001")
+    assert execute(ctx, "coach_basis", {"team_id": "T001"})["respondents"] == 6
+    frame.loc[latest & frame["team_id"].eq("T001"),
+              [f"Q{i:02d}" for i in range(1, 13)]] = float("nan")
+    with pytest.raises((EvidenceUnavailable, ValueError)):
+        execute(replace(ctx, df=frame.loc[frame["team_id"].eq("T001")]),
+                "coach_basis", {"team_id": "T001"})
+
+
+def test_manager_deck_seed_is_atomic_and_retryable():
+    ctx = replace(context(role=MANAGER), selected_team="T001")
+    thread = {}
+    from src.tools import manager_deck
+    original = manager_deck.execute
+
+    def fail_late(scope, operation, arguments):
+        if operation == "coach_basis":
+            raise RuntimeError("private internal failure")
+        return original(scope, operation, arguments)
+
+    with patch.object(manager_deck, "execute", side_effect=fail_late):
+        with pytest.raises(RuntimeError):
+            seed_manager_deck(thread, ctx)
+    assert not workspace(thread)["decks"]
+    assert workspace(thread)["active_deck"] is None
+    with patch.object(manager_deck, "deck_slides", side_effect=RuntimeError("bad render")):
+        with pytest.raises(RuntimeError):
+            seed_manager_deck(thread, ctx)
+    assert not workspace(thread)["decks"]
+    deck = seed_manager_deck(thread, ctx)
+    assert deck["slides"]
+    edit_deck(thread, action="rename", name="My edited deck")
+    assert seed_manager_deck(thread, ctx)["name"] == "My edited deck"
+
+
+def test_seed_records_optional_omission_and_preserves_deck():
+    ctx = replace(context(role=MANAGER), selected_team="T001")
+    thread = {}
+    deck = seed_manager_deck(thread, ctx)
+    assert any(item["slide"] == "Q12 forecast" for item in deck["optional_omissions"])
+    assert all(item["reason"] in {"unavailable_evidence", "insufficient_waves"}
+               for item in deck["optional_omissions"])
+
+
+def test_safe_issue_codes_and_typed_fallback_hide_internals():
+    from src.tools.analyst_runtime import _verified_fallback
+    assert _issue_code(EvidenceUnavailable("Team needs 5 respondents")) == "insufficient_population"
+    assert _issue_code(RuntimeError("private credential")) == "unexpected_failure"
+    assert "credential" not in _verified_fallback([], "question", ["unexpected_failure"])
+    result = execute(context(), "metrics", {"measure": "q12_average"})
+    answer = _verified_fallback([result], "question", ["provider_failure"])
+    assert "{" not in answer and "}" not in answer
+    assert "q12_average" in answer
+    assert "secret" not in _issue_message("provider_failure")
+    client = scripted_client(model_message(tool_calls=[Call(
+        "retrieve", {"operation": "metrics", "arguments": {"measure": "q12_average"}})]))
+    with patch("src.tools.analyst_runtime.execute", side_effect=RuntimeError("private stack detail")):
+        reply = run_turn(context(), {}, "What is the score?", client=client)
+    assert "private" not in reply["answer"]
+    assert "temporarily unavailable" in reply["answer"]
+
+
+def test_combined_chart_and_plan_still_checks_coach_focus():
+    from src.tools.analyst_runtime import _plan_issues
+    ctx = context(team="T001")
+    basis = execute(ctx, "coach_basis", {"team_id": "T001"})
+    assert _plan_issues("I made a chart and propose Q99 as the plan focus.", [basis])
+    assert not _plan_issues(
+        f"I made a chart and propose {basis['values']['focus']['item']} as the discussion focus.",
+        [basis])
+
+
+def test_combined_chart_plan_retries_wrong_focus_and_keeps_chart():
+    ctx = context(team="T001")
+    basis = execute(ctx, "coach_basis", {"team_id": "T001"})
+    focus = basis["values"]["focus"]["item"]
+    client = scripted_client(
+        model_message(content="I made the chart. Plan: focus on Q99."),
+        model_message(content=f"I made the chart. Draft a discussion around {focus}; "
+                              "confirm the practice with the team before trying it."),
+    )
+    thread = {}
+    reply = run_turn(ctx, thread,
+                     "Chart average Q12 across waves and draft a team plan", client=client)
+    assert reply["mode"] == "ai"
+    assert reply["artifacts"]
+    assert "Q99" not in reply["answer"] and "Q99" not in str(thread["turns"])
+    assert any(r["operation"] == "coach_basis" for r in reply["results"])
+
+
+def test_forecast_chart_has_distinct_predicted_mark_and_interval():
+    base = data().loc[lambda frame: frame["wave"].eq(1)].copy()
+    frame = pd.concat([base.assign(wave=wave) for wave in range(1, 6)], ignore_index=True)
+    ctx = context(team="T001", frame=frame)
+    result = execute(ctx, "forecast", {"group": "team_id", "value": "T001"})
+    if result["availability"] != "available":
+        pytest.skip("Fixture did not produce a reportable forecast")
+    thread = {}
+    remember_result(thread, result)
+    artifact = create_artifact(thread, kind="chart", result_id=result["result_id"],
+                               chart_type="line", x="wave", y="mean")
+    spec = render_chart(thread, artifact).to_dict()
+    assert "layer" in spec and len(spec["layer"]) == 4
+    assert "Predicted" in str(spec)
+    with pytest.raises(ArtifactError):
+        create_artifact(thread, kind="chart", result_id=result["result_id"],
+                        chart_type="bar", x="wave", y="mean")
+    deck = edit_deck(thread, action="new", name="Forecast review")
+    edit_deck(thread, action="add", artifact_id=artifact["artifact_id"])
+    previews, pdf = preview_and_pdf(thread, ctx=ctx)
+    assert deck["slides"] and previews and pdf.startswith(b"%PDF")
+
+
+def test_role_catalog_and_explicit_request_dimensions():
+    manager = replace(context(role=MANAGER), selected_team="T001")
+    catalog = available_catalog(manager)
+    assert "no company comparison" in catalog["scope"]
+    assert "financial_receipt" not in catalog["operations"]
+    with pytest.raises(EvidenceUnavailable):
+        execute(manager, "series", {"measure": "q12_average", "group_by": "wave",
+                                    "compare_to": "company"})
+    paraphrases = ["Plot average Q12 across waves", "Visualize mean Q12 across surveys"]
+    specs = [_request_spec(manager, question) for question in paraphrases]
+    assert all(spec["measure"] == "q12_average" and
+               spec["artifact_type"] == "chart" and
+               spec["time_range"] == "across_waves" for spec in specs)
+    explicit = _request_spec(manager, "Line chart of average Q12 from wave 1 to wave 2")
+    assert explicit["chart_kind"] == "line"
+    assert explicit["time_range"] == ("1", "2")
+    assert _request_spec(manager, "Show the team trend")["measure"] is None
+    executive = replace(context(role=CEO_CFO, team="T001"), user_id="executive")
+    assert execute(executive, "metrics", {"scope": "team", "id": "T001",
+                                          "measure": "q12_average"})["respondents"] == 6
+    with pytest.raises(EvidenceUnavailable):
+        execute(executive, "metrics", {"scope": "team", "id": "T002",
+                                       "measure": "q12_average"})
+
+
+def test_manager_multiteam_and_executive_artifact_paths_stay_authorized():
+    frame = data()
+    frame.loc[frame["team_id"].eq("T002"), "manager_id"] = "M001"
+    manager = replace(context(role=MANAGER, frame=frame), df=frame,
+                      selected_team="T002")
+    own = execute(manager, "metrics", {"scope": "team", "id": "T002",
+                                       "measure": "q12_average"})
+    assert own["respondents"] == 6
+    with pytest.raises(EvidenceUnavailable):
+        execute(manager, "metrics", {"scope": "company", "measure": "q12_average"})
+    executive = replace(context(role=CEO_CFO, team="T001"), user_id="executive")
+    result = execute(executive, "series", {"measure": "q12_average", "group_by": "wave"})
+    thread = {}
+    remember_result(thread, result)
+    chart = create_artifact(thread, kind="chart", result_id=result["result_id"],
+                            chart_type="line", x="wave", y="value")
+    edit_deck(thread, action="new", name="Selected team")
+    edit_deck(thread, action="add", artifact_id=chart["artifact_id"])
+    assert preview_and_pdf(thread, ctx=executive)[1].startswith(b"%PDF")
+    with pytest.raises(ArtifactError):
+        preview_and_pdf(thread, ctx=replace(executive, selected_team="T002"))
+    with pytest.raises(ArtifactError):
+        preview_and_pdf(thread, ctx=replace(executive, upload_signature="changed"))
+    with pytest.raises(ArtifactError):
+        preview_and_pdf(thread, ctx=replace(executive, scope_signature="changed"))
+    changed_wave = executive.df.copy()
+    changed_wave.loc[changed_wave["wave"].eq(2), "Q04"] += 0.5
+    with pytest.raises(ArtifactError):
+        preview_and_pdf(thread, ctx=replace(executive, df=changed_wave))
+
+
+def test_manager_rejected_company_tool_does_not_leak_into_fallback_or_context():
+    ctx = replace(context(role=MANAGER), selected_team="T001")
+    client = scripted_client(
+        model_message(tool_calls=[Call("retrieve", {"operation": "metrics",
+                                                   "arguments": {"scope": "company",
+                                                                 "measure": "q12_average"}})]),
+        model_message(content="The company score is 999."),
+    )
+    thread = {}
+    reply = run_turn(ctx, thread, "Show the company average", client=client)
+    assert reply["mode"] == "verified"
+    assert "999" not in reply["answer"]
+    assert "999" not in str(thread)
+    assert not reply["results"] and not reply["artifacts"]
+    assert "no company comparison" in str(available_catalog(ctx)["operations"])
+
+
+def test_materially_ambiguous_chart_request_asks_one_clarification():
+    ctx = context()
+    client = scripted_client(model_message(tool_calls=[Call(
+        "ask_clarification", {"question": "Which measure should the chart show?",
+                              "reason": "The measure changes the chart."})]))
+    reply = run_turn(ctx, {}, "Please chart a trend", client=client)
+    assert reply["mode"] == "verified"
+    assert reply["answer"] == "Which measure should the chart show?"
+    assert not reply["artifacts"] and not reply["results"]
 
 
 def test_changed_upload_recomputes_values_and_result_identity():

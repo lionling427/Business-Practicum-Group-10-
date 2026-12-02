@@ -221,7 +221,7 @@ with watch_tab:
             icon=":material/download:",
         )
 
-        if st.session_state.get("role") == HR:
+        if st.session_state.get("role") in {CEO_CFO, HR}:
             evidence = selected_team_evidence(
                 df, scorecard, shown.iloc[rows[0]] if rows else shown.iloc[0], risk_results)
             with st.container(border=True):
