@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1440" viewBox="0 0 2560 1440" role="img" aria-labelledby="title desc">
+<title id="title">EngagAI application architecture</title>
+<desc id="desc">Four lanes show inputs and authorization, application analytics, optional Azure-assisted Ask AI and Manager Coach, and user-facing outputs. Application code owns calculations, evidence, verification, and chart and deck rendering.</desc>
+<defs>
+  <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#56705B"/></marker>
+  <marker id="arrowGold" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#B59A5C"/></marker>
+  <style>
+  text{font-family:Arial,Helvetica,sans-serif}
+  .title{font-size:64px;font-weight:700;fill:#233F2C}
+  .subtitle{font-size:26px;fill:#59645B}
+  .laneHead{font-size:30px;font-weight:700;fill:#2A4A34}
+  .laneNum{font-size:22px;font-weight:700;fill:#8A783F}
+  .nodeTitle{font-size:26px;font-weight:700;fill:#243D2B}
+  .nodeBody{font-size:21px;fill:#4E5D53}
+  .nodeSmall{font-size:18px;fill:#5A665E}
+  .smallLabel{font-size:19px;font-weight:700;fill:#566E5B}
+  .legend{font-size:20px;fill:#4D5B51}
+  .wire{fill:none;stroke:#56705B;stroke-width:3;marker-end:url(#arrow);stroke-linecap:round;stroke-linejoin:round}
+  .wireGold{fill:none;stroke:#B59A5C;stroke-width:3;marker-end:url(#arrowGold);stroke-linecap:round;stroke-linejoin:round}
+  .wireDash{fill:none;stroke:#87938A;stroke-width:2.5;stroke-dasharray:8 7;marker-end:url(#arrow);stroke-linecap:round;stroke-linejoin:round}
+  </style>
+</defs>
+<rect width="2560" height="1440" fill="#FBF9F2"/>
+<text class="title" x="72" y="83">EngagAI application architecture</text>
+<text class="subtitle" x="74" y="124">Verified application results, role-aware AI assistance, and revalidated outputs</text>
+<path d="M72 145 H2488" stroke="#D9C996" stroke-width="3"/>
+<rect x="48" y="175" width="2464" height="215" rx="22" fill="#F7F8F3" stroke="#E3D9BA" stroke-width="2"/>
+<text class="laneNum" x="77" y="216">01</text><text class="laneHead" x="125" y="216">Inputs and controls</text>
+<rect x="48" y="408" width="2464" height="226" rx="22" fill="#F4F7F1" stroke="#E3D9BA" stroke-width="2"/>
+<text class="laneNum" x="77" y="449">02</text><text class="laneHead" x="125" y="449">Application analytics</text>
+<rect x="48" y="652" width="2464" height="495" rx="22" fill="#F8F7F2" stroke="#E3D9BA" stroke-width="2"/>
+<text class="laneNum" x="77" y="693">03</text><text class="laneHead" x="125" y="693">AI assistance and application tools</text>
+<rect x="48" y="1165" width="2464" height="192" rx="22" fill="#F7F8F3" stroke="#E3D9BA" stroke-width="2"/>
+<text class="laneNum" x="77" y="1206">04</text><text class="laneHead" x="125" y="1206">User-facing outputs</text>
+<path class="wire" d="M320 278 H362"/>
+<path class="wireDash" d="M722 278 H772"/>
+<path class="wire" d="M1082 308 H1132"/>
+<path class="wire" d="M1462 308 H1512"/>
+<path class="wire" d="M1842 308 H1892"/>
+<path class="wire" d="M2452 301 H2472 V458 H222 V490"/>
+<path class="wire" d="M365 537 H408"/>
+<path class="wire" d="M922 537 H973"/>
+<path class="wire" d="M1507 537 H1558"/>
+<path class="wireDash" d="M800 490 V474 H1760 V490"/>
+<path class="wire" d="M669 577 V583"/>
+<path class="wireDash" d="M408 610 H35 V940 H78"/>
+<path class="wire" d="M1237 577 V714 H1246"/>
+<path class="wire" d="M318 759 H354"/>
+<path class="wire" d="M674 759 H710"/>
+<path class="wire" d="M1090 759 H1126"/>
+<path class="wire" d="M1476 759 H1512"/>
+<path class="wire" d="M1832 759 H1868"/>
+<path class="wireGold" d="M2190 798 V839"/>
+<path class="wireDash" d="M1670 798 V823 H2094 V876 H2120"/>
+<path class="wire" d="M331 940 H374"/>
+<path class="wireGold" d="M704 940 H747"/>
+<path class="wire" d="M1077 940 H1120"/>
+<path class="wireDash" d="M1077 960 V998 H1780 V979"/>
+<path class="wire" d="M334 1080 H377"/>
+<path class="wire" d="M707 1080 H750"/>
+<path class="wire" d="M1080 1080 H1123"/>
+<path class="wire" d="M1453 1080 H1496"/>
+<rect x="80" y="240" width="240" height="77" rx="16" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2.2"/>
+<text class="nodeTitle" x="102" y="277">Sign-in</text>
+<text class="nodeBody" x="102" y="305">Account identity</text>
+<rect x="362" y="240" width="360" height="77" rx="16" fill="#EAF1E9" stroke="#7E9A84" stroke-width="2.2"/>
+<text class="nodeTitle" x="384" y="277">Account + role</text>
+<text class="nodeBody" x="384" y="305">CEO/CFO · HR · Manager</text>
+<rect x="772" y="240" width="310" height="132" rx="16" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2.2"/>
+<text class="nodeTitle" x="794" y="277">CSV upload</text>
+<text class="nodeBody" x="794" y="305">Dataset, waves, outcomes</text>
+<text class="nodeBody" x="794" y="331">Current session</text>
+<rect x="1132" y="240" width="330" height="132" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="1154" y="277">Ingestion + quality</text>
+<text class="nodeBody" x="1154" y="305">Normalize, validate,</text>
+<text class="nodeBody" x="1154" y="331">block unusable evidence</text>
+<rect x="1512" y="240" width="330" height="132" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="1534" y="277">Capabilities</text>
+<text class="nodeBody" x="1534" y="305">Detect available analysis</text>
+<text class="nodeBody" x="1534" y="331">from actual upload</text>
+<rect x="1892" y="230" width="560" height="142" rx="16" fill="#EAF1E9" stroke="#7E9A84" stroke-width="2.2"/>
+<text class="nodeTitle" x="1914" y="267">Scope + reporting controls</text>
+<text class="nodeBody" x="1914" y="295">Manager teams resolved from uploaded data</text>
+<text class="nodeBody" x="1914" y="321">Five respondents per reportable cell</text>
+<text class="nodeBody" x="1914" y="347">Applied to pages, AI, charts and exports</text>
+<rect x="80" y="490" width="285" height="86" rx="16" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2.2"/>
+<text class="nodeTitle" x="102" y="527">Authorized data</text>
+<text class="nodeBody" x="102" y="555">Role-scoped frame</text>
+<rect x="408" y="490" width="514" height="86" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="430" y="527">Application calculations</text>
+<text class="nodeBody" x="430" y="555">Q12 · outcomes · models · forecasts · financials</text>
+<rect x="973" y="490" width="534" height="86" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="995" y="527">Shared typed-result interface</text>
+<text class="nodeBody" x="995" y="555">Rule, wave, availability, source</text>
+<rect x="1558" y="490" width="426" height="86" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="1580" y="527">Dashboard pages</text>
+<text class="nodeBody" x="1580" y="555">Some use calculations directly</text>
+<rect x="408" y="583" width="514" height="42" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="430" y="620">Team briefs + curated practices</text>
+<text class="smallLabel" x="78" y="711">ASK AI  ·  bounded calls and authorized operations</text>
+<rect x="78" y="723" width="240" height="75" rx="16" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2.2"/>
+<text class="nodeTitle" x="100" y="760">User question</text>
+<text class="nodeBody" x="100" y="788">Session context</text>
+<rect x="354" y="723" width="320" height="75" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="376" y="760">Orchestrator</text>
+<text class="nodeBody" x="376" y="788">Current task + evidence</text>
+<rect x="710" y="723" width="380" height="75" rx="16" fill="#FFF6E2" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="732" y="760">Request routing</text>
+<text class="nodeBody" x="732" y="788">Required route or Azure tool choice</text>
+<rect x="1126" y="723" width="350" height="75" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="1148" y="760">App operation</text>
+<text class="nodeBody" x="1148" y="788">Authorize + execute</text>
+<rect x="1512" y="723" width="320" height="75" rx="16" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2.2"/>
+<text class="nodeTitle" x="1534" y="760">Typed result</text>
+<text class="nodeBody" x="1534" y="788">Fresh verified evidence</text>
+<rect x="1868" y="723" width="324" height="75" rx="16" fill="#FFF6E2" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="1890" y="760">Azure wording</text>
+<text class="nodeBody" x="1890" y="788">Optional explanation</text>
+<text class="nodeSmall" x="80" y="836">Session memory: account · role · upload · authorized scope · general/team thread · wave · reportability</text>
+<rect x="2120" y="839" width="332" height="75" rx="16" fill="#EAF1E9" stroke="#7E9A84" stroke-width="2.2"/>
+<text class="nodeTitle" x="2142" y="876">App verification</text>
+<text class="nodeBody" x="2142" y="904">Claims + request fit</text>
+<text class="smallLabel" x="78" y="892">MANAGER COACH  ·  team basis, not a new calculation</text>
+<rect x="78" y="904" width="253" height="75" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="100" y="941">Team basis</text>
+<text class="nodeBody" x="100" y="969">Curated practices</text>
+<rect x="374" y="904" width="330" height="75" rx="16" fill="#FFF6E2" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="396" y="941">Azure wording</text>
+<text class="nodeBody" x="396" y="969">Optional coaching prose</text>
+<rect x="747" y="904" width="330" height="75" rx="16" fill="#EAF1E9" stroke="#7E9A84" stroke-width="2.2"/>
+<text class="nodeTitle" x="769" y="941">App verification</text>
+<text class="nodeBody" x="769" y="969">Reject unsupported output</text>
+<rect x="1120" y="904" width="330" height="75" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="1142" y="941">Accepted note</text>
+<text class="nodeBody" x="1142" y="969">Only if checks pass</text>
+<rect x="1493" y="904" width="599" height="75" rx="16" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2.2"/>
+<text class="nodeTitle" x="1515" y="941">Deterministic fallback</text>
+<text class="nodeSmall" x="1515" y="969">HR/CEO can see it; Manager Act shows unavailable</text>
+<text class="smallLabel" x="78" y="1028">CHARTS + DECKS  ·  application-built from authorized results</text>
+<rect x="78" y="1043" width="256" height="75" rx="16" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2.2"/>
+<text class="nodeTitle" x="100" y="1080">Typed result</text>
+<text class="nodeBody" x="100" y="1108">Authorized rows</text>
+<rect x="377" y="1043" width="330" height="75" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="399" y="1080">App specification</text>
+<text class="nodeBody" x="399" y="1108">Chart or deck version</text>
+<rect x="750" y="1043" width="330" height="75" rx="16" fill="#F1F6EF" stroke="#96B299" stroke-width="2.2"/>
+<text class="nodeTitle" x="772" y="1080">App renderer</text>
+<text class="nodeBody" x="772" y="1108">No model-written chart data</text>
+<rect x="1123" y="1043" width="330" height="75" rx="16" fill="#EAF1E9" stroke="#7E9A84" stroke-width="2.2"/>
+<text class="nodeTitle" x="1145" y="1080">Revalidation</text>
+<text class="nodeBody" x="1145" y="1108">Preview + export</text>
+<rect x="1496" y="1043" width="596" height="75" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="1518" y="1080">Output artifact</text>
+<text class="nodeBody" x="1518" y="1108">Chart · board deck preview/export</text>
+<rect x="90" y="1230" width="330" height="70" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="112" y="1267">Dashboard pages</text>
+<rect x="480" y="1230" width="330" height="70" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="502" y="1267">Ask AI answers</text>
+<rect x="870" y="1230" width="330" height="70" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="892" y="1267">Coaching notes</text>
+<rect x="1260" y="1230" width="330" height="70" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="1282" y="1267">Charts</text>
+<rect x="1650" y="1230" width="330" height="70" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="1672" y="1267">Board deck</text>
+<rect x="2040" y="1230" width="410" height="70" rx="16" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2.2"/>
+<text class="nodeTitle" x="2062" y="1267">Safe messages</text>
+<text class="nodeSmall" x="90" y="1342">Accepted AI prose is explanatory; application code owns the data, calculations, controls, and artifacts.</text>
+<rect x="48" y="1380" width="2464" height="45" rx="12" fill="#F0EEE5"/>
+<rect x="88" y="1392" width="32" height="21" rx="4" fill="#FFFFFF" stroke="#B8CABC" stroke-width="2"/><text class="legend" x="133" y="1411">Uploaded / authorized evidence</text>
+<rect x="615" y="1392" width="32" height="21" rx="4" fill="#F1F6EF" stroke="#96B299" stroke-width="2"/><text class="legend" x="660" y="1411">App calculations + controls</text>
+<rect x="1170" y="1392" width="32" height="21" rx="4" fill="#FFF6E2" stroke="#D7C38B" stroke-width="2"/><text class="legend" x="1215" y="1411">Azure-assisted selection / wording</text>
+<rect x="1850" y="1392" width="32" height="21" rx="4" fill="#FFFFFF" stroke="#D7C38B" stroke-width="2"/><text class="legend" x="1895" y="1411">Generated + revalidated outputs</text>
+</svg>
