@@ -59,7 +59,7 @@ PRIORITY_SHARE = 0.05      # flag the top 5% of teams (at least 5) as "act first
 WORKDAYS_PER_YEAR = 260
 
 # Practical actions per Q12 item. These are suggested management practices
-# written for this project; they are not Gallup's official guidance.
+# written for this project; they are written for this application, not proven remedies.
 ACTION_LIBRARY = {
     "Q01": {
         "actions": [
@@ -414,6 +414,13 @@ def team_scorecard(df: pd.DataFrame, analysis: dict | None = None) -> pd.DataFra
             agg[outcome] = (info["column"], "mean")
     teams = data.groupby("team_id").agg(**agg).reset_index()
     teams = teams[teams["employees"] >= MIN_TEAM_SIZE].copy()
+    item_counts = data.groupby("team_id")[items].count()
+    for item in items:
+        reportable = teams["team_id"].map(item_counts[item]).fillna(0).ge(MIN_TEAM_SIZE)
+        teams.loc[~reportable, item] = np.nan
+    teams = teams.loc[teams[items].notna().any(axis=1)].copy()
+    if teams.empty:
+        return teams
     teams["q12_average"] = teams[items].mean(axis=1)
 
     company = data[items].mean()
@@ -424,21 +431,33 @@ def team_scorecard(df: pd.DataFrame, analysis: dict | None = None) -> pd.DataFra
     teams["focus_gap"] = gaps.min(axis=1)
 
     cut = {i: teams[i].quantile(0.25) for i in focus_pool}
-    low_on_focus = teams.apply(lambda r: r[r["focus_item"]] <= cut[r["focus_item"]], axis=1)
+    low_on_focus = teams.apply(lambda r: bool(pd.notna(r["focus_item"]) and
+                                             pd.notna(cut.get(r["focus_item"])) and
+                                             r[r["focus_item"]] <= cut[r["focus_item"]]), axis=1)
+    teams["company_focus_score"] = teams["focus_item"].map(company)
+    teams["focus_quartile_cutoff"] = teams["focus_item"].map(cut)
+    teams["low_on_focus"] = low_on_focus
 
     # Priority score: how far below the company on the focus item, plus how much
     # worse turnover / absence are (all in standard-deviation units).
     score = -teams["focus_gap"] / (teams[focus_pool].std().mean() or 1)
     worse = pd.Series(False, index=teams.index)
     for outcome in ["turnover", "absence"]:
+        teams[f"company_{outcome}"] = np.nan
+        teams[f"worse_{outcome}"] = False
         if outcome in teams.columns:
-            excess = teams[outcome] - _rate(data, outcome)
+            company_rate = _rate(data, outcome)
+            excess = teams[outcome] - company_rate
+            teams[f"company_{outcome}"] = company_rate
+            teams[f"worse_{outcome}"] = excess > 0
             worse |= excess > 0
             score = score + excess.clip(lower=0) / (teams[outcome].std() or 1)
     teams["meets_priority_rules"] = low_on_focus & worse
     teams["priority_score"] = score.where(teams["meets_priority_rules"], np.nan)
     n_flag = max(5, int(round(len(teams) * PRIORITY_SHARE)))
-    flagged = teams["priority_score"].nlargest(n_flag).index
+    eligible = teams.loc[teams["meets_priority_rules"] & np.isfinite(teams["priority_score"]),
+                         "priority_score"]
+    flagged = eligible.nlargest(n_flag).index
     teams["priority"] = teams.index.isin(flagged)
     teams["focus_label"] = teams["focus_item"].map(ITEM_LABELS)
     return (teams.sort_values(["priority", "priority_score", "focus_gap"],
@@ -629,8 +648,11 @@ def manager_brief(df: pd.DataFrame, team_id: str, analysis: dict | None = None,
 def brief_markdown(brief: dict[str, Any]) -> str:
     """Deterministic manager brief (works without the AI service)."""
     f = brief["focus"]
-    lines = [f"### Team {brief['team_id']} · {brief['department']} · {brief['employees']} people",
-             f"Average Q12 score **{brief['q12_average']:.2f}** (company {brief['company_q12_average']:.2f}).", ""]
+    lines = [f"### Team {brief['team_id']} | {brief['department']} | {brief['employees']} people"]
+    if brief.get("focus_basis"):
+        lines += [f"Average Q12 score in {brief['survey_wave']}: **{brief['q12_average']:.2f}**.", ""]
+    else:
+        lines += [f"Average Q12 score **{brief['q12_average']:.2f}** (company {brief['company_q12_average']:.2f}).", ""]
     risk = brief.get("risk")
     if risk:
         lines += [f"**Risk outlook** :{risk['color']}-badge[{risk['urgency']}]", "", risk["headline"]]
@@ -641,17 +663,27 @@ def brief_markdown(brief: dict[str, Any]) -> str:
         lines += ["", f"_{risk['caution']}_", ""]
     lines += [
              f"**{brief['strengths_heading']}**"]
-    lines += [f"- {s['label']} ({s['item']}): {s['team']:.2f} vs company {s['company']:.2f}" for s in brief["strengths"]]
+    if brief.get("focus_basis"):
+        lines += [f"- {s['label']} ({s['item']}): {s['team']:.2f}"
+                  for s in brief["strengths"]]
+    else:
+        lines += [f"- {s['label']} ({s['item']}): {s['team']:.2f} vs company {s['company']:.2f}"
+                  for s in brief["strengths"]]
     linked = f", which is linked to {' and '.join(f['linked_outcomes'])} in your data" if f["linked_outcomes"] else ""
+    focus_sentence = (f"Latest-survey team score {f['team']:.2f}; selected because it has "
+                      "the lowest reportable Q12 average for this team. This is a topic "
+                      "to discuss, not a proven cause."
+                      if brief.get("focus_basis") else
+                      f"Team score {f['team']:.2f} vs company {f['company']:.2f}{linked}.")
     lines += ["", f"**This month's focus: {f['label']} ({f['item']})**",
-              f"Team score {f['team']:.2f} vs company {f['company']:.2f}{linked}.", "",
-              "**Three actions to try**"]
+               focus_sentence, "", "**Three actions to try**"]
     lines += [f"{i}. {a}" for i, a in enumerate(brief["actions"], 1)]
     lines += ["", "**Questions for a 15-minute team conversation**"]
     lines += [f"- {q}" for q in brief["questions"]]
     if brief["outcomes"]:
-        lines += ["", "**Team results vs company**"]
+        lines += ["", (f"**Team results vs selected scope in {brief['outcomes_wave']}**"
+                       if brief.get("focus_basis") else "**Team results vs company**")]
         lines += [f"- {o['label']}: {o['team']} (company {o['company']})" for o in brief["outcomes"].values()]
     lines += ["", "_These are associations in your data, not proof of cause and effect. "
-                  "Suggested actions are common management practices, not Gallup's official guidance._"]
+                  "Suggested actions are common management practices, written for this application, not proven remedies._"]
     return "\n".join(lines)

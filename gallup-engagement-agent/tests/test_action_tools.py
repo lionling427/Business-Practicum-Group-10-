@@ -140,4 +140,4 @@ def test_agent_gets_gallup_resources():
     resources = context["recommendations"]["gallup_resources"]
 
     assert any("Element of Great Managing" in r["title"] for r in resources["links"])
-    assert "not endorsed by Gallup" in resources["how_to_use"]
+    assert "Gallup" not in resources["how_to_use"]

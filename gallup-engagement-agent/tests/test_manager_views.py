@@ -1,0 +1,255 @@
+from streamlit.testing.v1 import AppTest
+
+
+def manager_page(title, count=8, selected="All my teams", multiple=False):
+    import pandas as pd
+    import streamlit as st
+    from src.manager_views import render
+    from src.tools.data_ingestion import validate_uploaded_data
+    rows = [{"employee_id": f"E{i}", "team_id": "T0", "manager_id": "M000004",
+             "wave": wave, "responded": 1,
+             **{f"Q{q:02d}": 2 + (i + q + wave) % 4 for q in range(1, 13)}}
+            for wave in (1, 2, 3) for i in range(count)]
+    df = pd.DataFrame(rows)
+    if multiple:
+        other = df.assign(team_id="T1", employee_id=df.employee_id + "-other")
+        df = pd.concat([df, other], ignore_index=True)
+    if selected != "All my teams":
+        df = df[df.team_id.eq(selected)]
+    st.session_state.update(authenticated=True, role="MANAGER", manager_id="M000004",
+                            user_id="M000004", upload_signature="upload-A",
+                            upload_identity="identity-A",
+                            scope_signature=f"upload-A:M000004:{selected}",
+                            authorized_team_ids=tuple(sorted(df.team_id.unique())),
+                            selected_manager_scope=selected, uploaded_data=df,
+                            uploaded_validation=validate_uploaded_data(df))
+    render({"title": title, "icon": ":material/groups:"})
+
+
+def test_manager_pages_render_aggregates_only():
+    for title in ("Overview", "Act", "Predictions", "Trust", "Tools"):
+        at = AppTest.from_function(manager_page, args=(title,), default_timeout=30).run()
+        assert not at.exception, [e.value for e in at.exception]
+        if title == "Predictions":
+            assert len(at.dataframe) == 1
+        else:
+            assert not at.dataframe
+        assert not at.get("download_button")
+        # Only Tools offers the team-scoped Manager Ask AI.
+        assert bool(at.chat_input) == (title == "Tools")
+        assert not at.segmented_control
+        assert not any("unavailable for the selected" in e.value for e in at.info)
+        if title == "Overview":
+            assert len(at.metric) == 1
+            assert at.metric[0].label == "Engaged employees"
+            assert at.metric[0].value.endswith("%")
+        if title == "Act":
+            assert any(b.label == "Generate Manager Coaching Note" for b in at.button)
+
+
+def test_single_team_coach_and_privacy():
+    at = AppTest.from_function(manager_page, args=("Act", 8, "T0"), default_timeout=30).run()
+    assert not at.exception
+    assert any(b.label == "Generate Manager Coaching Note" for b in at.button)
+    assert not any("company" in m.value.lower() for m in at.markdown)
+    for title in ("Overview", "Act", "Predictions", "Trust", "Tools"):
+        at = AppTest.from_function(manager_page, args=(title, 4, "T0"), default_timeout=30).run()
+        assert not at.exception
+        assert any("minimum of 5" in e.value for e in at.info)
+        assert not at.button
+
+
+def test_multi_team_views_and_context_reset():
+    for title in ("Overview", "Act", "Predictions", "Trust", "Tools"):
+        for scope in ("All my teams", "T1"):
+            at = AppTest.from_function(manager_page, args=(title, 8, scope, True), default_timeout=30).run()
+            assert not at.exception
+            assert not any("unavailable for the selected" in e.value for e in at.info)
+            if title == "Overview":
+                assert any(f"{16 if scope == 'All my teams' else 8} respondents" in m.value for m in at.markdown)
+            if title == "Act" and scope == "T1":
+                assert not any("T0" in m.value for m in at.markdown)
+    from tests.test_auth import _login_manager, _survey
+    at = _login_manager("M000004")
+    at.file_uploader(key="data_file").upload("teams.csv", _survey(("M000004", "M000004")), "text/csv").run()
+    for key in ("messages", "agent_fact_sheet", "coach_notes", "survival_results"):
+        at.session_state[key] = {"stale": "previous team"}
+    at.selectbox(key="selected_manager_scope").set_value("T1").run()
+    assert not at.exception
+    for key in ("messages", "agent_fact_sheet", "coach_notes", "survival_results"):
+        assert key not in at.session_state
+
+
+def test_manager_q12_scores_use_latest_reportable_items():
+    import pandas as pd
+    from src.manager_views import manager_q12_scores
+    rows = []
+    for wave in (1, 2):
+        for i in range(6):
+            rows.append({"employee_id": f"E{i}", "team_id": "T0", "manager_id": "M000004",
+                         "wave": wave, "responded": 1,
+                         **{f"Q{q:02d}": (1 if q == 1 and wave == 2 else 4)
+                            for q in range(1, 13)}})
+    rows[-1]["Q02"] = None
+    rows[-2]["Q02"] = None
+    scores = manager_q12_scores(pd.DataFrame(rows)).set_index("item")
+    assert scores.loc["Q01", "value"] == 1
+    assert scores.loc["Q03", "value"] == 4
+    assert "Q02" not in scores.index
+    assert scores.loc["Q01", "respondents"] == 6
+
+
+def test_manager_coaching_note_can_collapse_and_reopen():
+    at = AppTest.from_function(manager_page, args=("Act", 8, "T0"), default_timeout=30)
+    at.session_state["coach_notes"] = {
+        ("upload-A:M000004:T0", "T0"): {"source": "deterministic", "text": "verified fallback"}
+    }
+    at.run()
+    assert not at.exception
+    assert at.session_state["manager_coach_expanded"]
+    assert not at.button(key="manager_coach_toggle").disabled
+    assert any("Verified coaching brief from the application" in c.value for c in at.caption)
+    at.button(key="manager_coach_toggle").click().run()
+    assert not at.session_state["manager_coach_expanded"]
+    assert not any("Verified coaching brief from the application" in c.value for c in at.caption)
+    at.button(key="manager_coach_toggle").click().run()
+    assert at.session_state["manager_coach_expanded"]
+    assert any("Verified coaching brief from the application" in c.value for c in at.caption)
+    assert not at.exception
+
+
+def test_manager_change_table_uses_its_selected_waves():
+    import pandas as pd
+    from src.manager_views import manager_change_table, manager_change_interpretation
+    from src.tools.longitudinal import item_change
+    rows = [{"employee_id": f"E{i}", "team_id": "T0", "manager_id": "M000004",
+             "wave": wave, "responded": 1,
+             **{f"Q{q:02d}": wave + (i % 2) for q in range(1, 13)}}
+            for wave in (1, 2, 3) for i in range(6)]
+    frame = pd.DataFrame(rows)
+    earlier = manager_change_table(frame, 1, 2, same_employees=True)
+    later = manager_change_table(frame, 2, 3, same_employees=True)
+    assert len(earlier) == len(later) == 12
+    assert earlier.iloc[0]["Before"] == 1.5
+    assert later.iloc[0]["Before"] == 2.5
+    assert later.iloc[0]["Rose"] == 6
+    assert later.iloc[0]["Fell"] == 0
+    assert later.iloc[0]["Unchanged"] == 0
+    everyone = item_change(frame, same_employees=False, before=2, after=3)
+    same = item_change(frame, same_employees=True, before=2, after=3)
+    explanation = manager_change_interpretation(
+        everyone, same, 2, 3, {False: True, True: True})
+    assert "wave 2" in explanation and "wave 3" in explanation
+    assert "Statistically uncertain" in explanation
+    assert "does not mean nothing happened" in explanation
+
+
+def test_manager_overview_wave_overlap_and_chart_labels():
+    import pandas as pd
+    from src.manager_views import _manager_trend_chart, _previous_wave_respondents
+
+    rows = []
+    for wave, people in ((1, ("E0", "E1", "E2", "E3", "E4")),
+                         (2, ("E0", "E1", "E5", "E6", "E7"))):
+        rows.extend({"employee_id": employee, "team_id": "T0", "wave": wave,
+                     "responded": 1, **{f"Q{q:02d}": 3 for q in range(1, 13)}}
+                    for employee in people)
+    df = pd.DataFrame(rows)
+    assert _previous_wave_respondents(df) == (2, 3, "wave 1")
+    assert _previous_wave_respondents(df.loc[df.wave.eq(1)]) is None
+    df.loc[(df.wave.eq(2)) & (df.employee_id.eq("E7")), "responded"] = 0
+    assert _previous_wave_respondents(df) == (2, 2, "wave 1")
+
+    trend = pd.DataFrame({"period": [1, 2], "mean": [3.2, 3.4],
+                          "pct_engaged": [40.0, 50.0], "employees": [5, 5]})
+    spec = _manager_trend_chart(trend, "wave").to_dict()
+    assert len(spec["layer"]) == 4
+    assert spec["layer"][0]["mark"]["type"] == "area"
+    assert spec["layer"][-1]["encoding"]["text"]["field"] == "score_label"
+    assert spec["layer"][0]["encoding"]["y"]["axis"] is None
+
+
+def test_manager_overview_focus_matches_act():
+    at = AppTest.from_function(manager_page, args=("Overview", 8, "T0"), default_timeout=30).run()
+    assert not at.exception
+    from src.manager_views import manager_coaching_brief
+    brief = manager_coaching_brief(at.session_state["uploaded_data"], "T0")
+    focus = brief["focus"]
+    assert any(f"{focus['label']} ({focus['item']})" in element.value
+               for element in at.markdown)
+    assert any("Compared with wave 2" in element.value for element in at.markdown)
+    assert any("See Act" in element.value and "Predictions" in element.value
+               for element in at.markdown)
+
+
+def test_manager_focus_uses_lowest_latest_item_and_coach_practice():
+    import pandas as pd
+    from src.manager_views import manager_coaching_brief
+    from src.tools.insights import ACTION_LIBRARY, brief_markdown, manager_brief
+
+    rows = []
+    for wave in (1, 2):
+        for i in range(8):
+            rows.append({"employee_id": f"E{i}", "team_id": "T0", "wave": wave,
+                         "responded": 1,
+                         **{f"Q{q:02d}": (2 if q == 7 and wave == 2 else 4)
+                            for q in range(1, 13)}})
+    df = pd.DataFrame(rows)
+    assert manager_brief(df, "T0")["focus"]["item"] != "Q07"
+    brief = manager_coaching_brief(df, "T0")
+    assert brief["focus"]["item"] == "Q07"
+    assert brief["focus"]["team"] == 2
+    assert brief["actions"] == ACTION_LIBRARY["Q07"]["actions"]
+    assert "lowest reportable Q12 average" in brief_markdown(brief)
+    assert "vs company" not in brief_markdown(brief).split("**This month's focus:")[1].split("**Three actions")[0]
+    # The same Manager-only brief feeds Act and its generated Coach note.
+    at = AppTest.from_function(manager_page, args=("Act", 8, "T0"), default_timeout=30).run()
+    assert not at.exception
+    assert any("What changed" in e.value for e in at.subheader)
+
+
+def test_manager_largest_decline_uses_predictions_everyone_result():
+    import pandas as pd
+    from src.manager_views import manager_largest_decline, manager_change_table
+
+    rows = []
+    for wave in (1, 2):
+        for i in range(8):
+            rows.append({"employee_id": f"E{i}", "team_id": "T0", "wave": wave,
+                         "responded": 1,
+                         **{f"Q{q:02d}": ((4 + i % 2) if wave == 1 else (1 + i % 2))
+                            if q == 7 else 3 + i % 2 for q in range(1, 13)}})
+    df = pd.DataFrame(rows)
+    detail = manager_change_table(df, 1, 2, same_employees=False)
+    row = detail.loc[detail["Question"].str.startswith("Q07")].iloc[0]
+    text = manager_largest_decline(df)
+    assert row["Status"] == "Passed: fell"
+    assert "Q07" in text and "3.00 points" in text
+    assert "passed the statistical check" in text
+    assert "Everyone who answered" in text and "Same people" in text
+    assert "At least two survey waves" in manager_largest_decline(df[df.wave.eq(1)])
+    unchanged = df.copy()
+    unchanged.loc[unchanged.wave.eq(2), "Q07"] = unchanged.loc[unchanged.wave.eq(1), "Q07"].tolist()
+    assert "No reportable Q12 average declined" in manager_largest_decline(unchanged)
+
+
+def test_manager_decline_uncertain_and_unavailable_are_not_overstated():
+    import pandas as pd
+    from src.manager_views import manager_largest_decline
+
+    rows = []
+    for wave in (1, 2):
+        for i in range(8):
+            rows.append({"employee_id": f"E{i}", "team_id": "T0", "wave": wave,
+                         "responded": 1,
+                         **{f"Q{q:02d}": (2 + i % 3) if q != 7 else
+                            (2 + i % 3 if wave == 1 else 1 + i % 3)
+                            for q in range(1, 13)}})
+    df = pd.DataFrame(rows)
+    answer = manager_largest_decline(df)
+    assert "Largest observed decline" in answer
+    assert "statistically uncertain" in answer
+    suppressed = df.copy()
+    suppressed.loc[(suppressed.wave.eq(2)) & (suppressed.employee_id.isin([f"E{i}" for i in range(4)])),
+                   "responded"] = 0
+    assert "do not have enough reportable" in manager_largest_decline(suppressed)

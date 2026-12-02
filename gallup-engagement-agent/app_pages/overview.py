@@ -1,6 +1,9 @@
 # PROCESS 1 – IMPORTS
 
 import streamlit as st
+import html
+import math
+import pandas as pd
 
 from src.tools.ceo_brief import SMALL_POINTS, SMALL_SCORE
 
@@ -10,9 +13,11 @@ from src.tools.dashboard import (
     what_drives_results,
     where_we_stand,
 )
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
+from src.tools.insights import analysis_frame
 from src.tools.visualization import (
     SCOPE_COLUMNS,
-    build_overview,
     explain_overview,
     percentile_meter_chart,
     score_gauge_chart,
@@ -48,6 +53,16 @@ now = wave_label(latest_wave(df))
 
 
 # PROCESS 3 – HEADLINE TILES (LATEST SURVEY)
+
+overview_context = AnalystContext(
+    df=df, analysis=st.session_state.get("uploaded_analysis"),
+    change=st.session_state.get("change_analysis"),
+    assumptions=st.session_state.get("assumptions") or
+        Assumptions(headcount=len(analysis_frame(df))),
+    user_id=st.session_state.get("user_id", ""), role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report"))
 
 if not hidden("overview.tiles"):     # off when the CEO brief above already shows them
 
@@ -112,11 +127,14 @@ with st.container(border=True):
             label_visibility="collapsed",
         )
 
-    try:
-        card = build_overview(df, scope, value)
-    except ValueError as exc:
-        st.info(str(exc), icon=":material/visibility_off:")
+    scorecard_result = execute(overview_context, "overview_scorecard",
+                               {"scope": scope, "id": value})
+    if scorecard_result["availability"] == "suppressed":
+        st.info(scorecard_result["values"]["reason"], icon=":material/visibility_off:")
         card = None
+    else:
+        card = scorecard_result["values"]
+        card["trend"] = pd.DataFrame(scorecard_result["rows"])
 
     if card is not None:
 
@@ -172,7 +190,7 @@ with st.container(border=True):
                     "Rank in your organization",
                     f"{card['percentile_label']} percentile",
                     help=f"Higher than {card['percentile']}% of the other {unit}s. "
-                    "Compared inside your organization, not with Gallup's benchmark.",
+                    "Compared inside your organization, not with an external benchmark.",
                 )
 
                 st.altair_chart(

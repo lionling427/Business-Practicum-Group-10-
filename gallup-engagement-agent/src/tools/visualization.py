@@ -433,7 +433,7 @@ def team_heatmap_chart(teams: pd.DataFrame, company_means: pd.Series, max_teams:
     """Teams x Q12 items, colored by difference from the company average."""
     items = [i for i in Q12_ITEMS if i in teams.columns]
     top = teams.head(max_teams)
-    long = top.melt(id_vars=["team_id"], value_vars=items, var_name="item", value_name="score")
+    long = top.melt(id_vars=["team_id"], value_vars=items, var_name="item", value_name="score").dropna(subset=["score"])
     long["vs_company"] = long["score"] - long["item"].map(company_means)
     long["item_name"] = long["item"] + " · " + long["item"].map(ITEM_LABELS)
     order = list(top["team_id"])
@@ -693,19 +693,24 @@ def explain_team_heatmap(
     below = (diff < 0).sum(axis=1)
 
     worst_team = below.idxmax()
-    common_gap = diff.mean().idxmin()
+    common_gap = diff.mean().idxmin() if diff.notna().any().any() else None
     points = [
         f"Team **{worst_team}** is below the company average on "
-        f"{below[worst_team]} of {len(items)} questions.",
-        f"Across these teams, the most common weak spot is **{_name(common_gap)}** "
-        f"({diff[common_gap].mean():+.2f} vs company on average).",
+        f"{below[worst_team]} of {int(diff.loc[worst_team].notna().sum())} reportable questions.",
     ]
+    if common_gap is not None:
+        points.append(
+            f"Across these teams, the most common weak spot is **{_name(common_gap)}** "
+            f"({diff[common_gap].mean():+.2f} vs company on average).")
 
-    headline = f"The {len(shown)} most urgent of {len(teams)} teams, most urgent first."
-    if "priority" in shown.columns and shown["priority"].any():
+    has_urgency = bool("urgency" in shown.columns and shown["urgency"].gt(0).any())
+    headline = (f"The first {len(shown)} of {len(teams)} teams by watchlist urgency score; "
+                "lower average Q12 breaks ties." if has_urgency else
+                f"The {len(shown)} lowest-average-Q12 teams of {len(teams)}; "
+                "this is descriptive survey ordering, not an outcome-based urgency ranking.")
+    if has_urgency and "priority" in shown.columns and shown["priority"].any():
         n_priority = int(shown["priority"].sum())
-        headline = (f"The {len(shown)} most urgent of {len(teams)} teams, most urgent first "
-                    f"({n_priority} of them are priority teams).")
+        headline += f" {n_priority} shown teams meet the separate Priority rule."
         points.append(
             "Priority teams are in the bottom quarter of teams on their focus question "
             "and have higher turnover or absence than the company average.")

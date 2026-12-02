@@ -1,6 +1,7 @@
 # PROCESS 1 – IMPORTS
 
 import streamlit as st
+import pandas as pd
 
 from src.tools.action_tools import (
     DISCLAIMER,
@@ -9,6 +10,8 @@ from src.tools.action_tools import (
     resources_for,
 )
 from src.tools.analytics import analyze_dataframe
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
 from src.tools.insights import ITEM_LABELS
 from src.tools.longitudinal import analyze_change, survey_waves
 from src.tools.prediction import TARGETS, team_risk
@@ -68,7 +71,16 @@ if change_analysis is None and len(survey_waves(df)) >= 2:
         except ValueError:
             change_analysis = None          # single-survey evidence only
 
-levers = productivity_levers(df, analysis, change_analysis)
+levers_result = execute(AnalystContext(
+    df=df, analysis=analysis, change=change_analysis,
+    assumptions=st.session_state.get("assumptions") or Assumptions(),
+    user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report")),
+    "recommendation_levers", {})
+levers = pd.DataFrame(levers_result["rows"])
 
 if levers.empty:
     st.info(
@@ -88,6 +100,10 @@ for outcome, (column, _) in TARGETS.items():
             pass
 
 plans = team_plans(df, levers, risk_results)
+if plans.empty:
+    st.info("No team has enough reportable performance and Q12 item responses for a team plan.",
+            icon=":material/info:")
+    st.stop()
 summary = company_summary(plans, levers)
 
 
@@ -233,13 +249,13 @@ with st.container(border=True):
             icon=":material/download:",
         )
         st.download_button(
-            "Download action plans for Gallup Access (CSV)",
+            "Download action plans (CSV)",
             data=action_plan_rows(plans).to_csv(index=False).encode(),
-            file_name="gallup_action_plans.csv",
+            file_name="team_action_plans.csv",
             mime="text/csv",
             icon=":material/assignment:",
             help="One row per step with goal, owner, due date, success indicator and "
-            "follow-up date: the fields of a Gallup Access action plan, ready to copy in.",
+            "follow-up date: ready to copy into your planning tool.",
         )
 
 
@@ -300,7 +316,7 @@ with st.container(border=True):
 
     st.caption(plan["caution"])
 
-    with st.expander("Take it to Gallup action planning", icon=":material/assignment:"):
+    with st.expander("Action planning resources", icon=":material/assignment:"):
 
         focus_item = plan_row["start_with"] or plan_row["keep_strength"]
         team_actions = action_plan_rows(plans[plans["team_id"] == selected])

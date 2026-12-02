@@ -265,7 +265,7 @@ PAGE_GUIDE = [
 ]
 
 GLOSSARY = [
-    ("Q12", "Gallup's 12 engagement questions, each answered from 1 (strongly disagree) "
+    ("Q12", "The 12 engagement questions, each answered from 1 (strongly disagree) "
             "to 5 (strongly agree)."),
     ("Engaged", "An employee whose average answer is 4.0 or higher."),
     ("Agree", "Answering 4 or 5 on a question."),

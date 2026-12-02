@@ -9,6 +9,10 @@ from pptx import Presentation
 from src.agent import DEFAULT_DATASET
 from src.tools.analytics import analyze_dataframe
 from src.tools.ceo_brief import build_ceo_brief
+from src.auth import HR
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.financial import Assumptions
+from src.tools.insights import analysis_frame
 from src.tools.health_check import check_upload
 from src.tools.report_pack import (
     SECTIONS,
@@ -75,6 +79,18 @@ def test_numbers_match_the_ceo_brief(data, analysis, slides):
 
     assert bottom["lead"] == brief["bottom_line"]
     assert [m[1] for m in bottom["metrics"]] == [x["value"] for x in brief["scorecard"]]
+
+
+def test_default_deck_financial_chart_uses_current_scenario_result(data, analysis):
+    assumptions = Assumptions(headcount=len(analysis_frame(data)))
+    ctx = AnalystContext(data, analysis, None, assumptions, "hr", HR,
+                         "current-upload", "current-upload:company")
+    result = execute(ctx, "financial_scenario", {})
+    slides = build_pack(data, analysis, assumptions, sections=["What it is worth"],
+                        financial_result=result)
+    money_slide = next(s for s in slides if s["title"] == "What it is worth")
+    assert money_slide["result_id"] == result["result_id"]
+    assert bool(money_slide["chart"]) == bool(result["rows"])
 
 
 def test_sections_can_be_left_out(data, analysis):

@@ -28,6 +28,7 @@ You are a supportive coach for a people manager. Audience: a busy, nontechnical 
 
 Use ONLY the facts in TEAM_BRIEF. Do not invent or change any number.
 Never claim cause and effect: say "linked to", never "causes" or "drives".
+Do not name an external organization or provider.
 Do not mention statistics terms (odds ratio, regression, p-value).
 
 Write in markdown, under 250 words. Use a short bold heading for each section
@@ -155,10 +156,10 @@ def coach_brief(
 
         answer = response.choices[0].message.content or ""
 
-    except Exception as exc:
+    except Exception:
 
         return use_fallback(
-            f"AI coach unavailable: {exc}"
+            "AI coaching is temporarily unavailable."
         )
 
     if not answer.strip():
@@ -167,13 +168,15 @@ def coach_brief(
             "AI coach returned an empty answer."
         )
 
+    if re.search(r"\bgallup\b", answer, re.I):
+        return use_fallback("The generated note included an unsupported external name.")
+
     unverified = find_unverified_numbers(answer, brief)
 
     if unverified:
 
         return use_fallback(
-            "AI answer contained numbers not in the brief: "
-            + ", ".join(f"{number:g}" for number in unverified)
+            "The generated note could not be verified."
         )
 
     return {

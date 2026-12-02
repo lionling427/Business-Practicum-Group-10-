@@ -749,6 +749,8 @@ def get_azure_client():
         azure_endpoint=endpoint,
         api_key=api_key,
         api_version=AZURE_API_VERSION,
+        timeout=30.0,
+        max_retries=0,
     )
 
 
@@ -893,26 +895,12 @@ STRICT RULES:
 37. If a section says a model did not pass its test, a check is pending, or
     an analysis was not run, say that plainly instead of using that section.
 
-38. Be brief and to the point. Use this shape unless the user asks for
-    more detail:
-    - One bold sentence that answers the question. No "Short answer:"
-      label, no restating the question, no background first.
-    - Two or three bullets, each with a concrete number from the evidence.
-    - One line starting "So what:" with what it means for a CEO.
-    - At most one caveat, and only one that applies to this question.
-    Stay under 120 words. Leave out anything that does not help answer
-    the question.
-
-    Example (question: "Why is everyone's average flat while the same
-    people's scores fall?"):
-    **The flat average hides a decline among the people who stayed.**
-    - The 29,639 employees who answered both surveys fell from 3.88 to 3.82.
-    - People who answered only the earlier survey averaged 3.47 (45% have
-      since left); newcomers averaged 3.65 (57% are new hires).
-    - Swapping low scorers for higher-scoring newcomers kept everyone's
-      average at 3.77.
-    So what: the core workforce is becoming less engaged and turnover is
-    hiding it; track the same people, not only the overall average.
+38. Be brief and direct. For a simple question or a conversational follow-up,
+    answer in one or two natural paragraphs rather than a fixed report format.
+    Use bullets only when distinct comparisons or actions are easier to read
+    that way. Include the verified evidence that supports the answer and a
+    relevant limitation, but do not force numbers or a "So what" label into
+    every reply. Stay under 120 words unless the user requests more detail.
 
 39. Odds ratios, confidence intervals, sample sizes and robustness wording
     belong only in answers about a specific question-outcome relationship.
@@ -943,12 +931,10 @@ STRICT RULES:
     factor's avoided leavers or absence days, its yearly value and its
     priority label, quoted exactly. Never add values across factors.
 
-44. When recommending what to do, you may point to Gallup resources from
-    recommendations.gallup_resources: the element guide for the question,
-    action planning help, or manager learning. Use only the titles and URLs
-    given there, written as markdown links; never invent a link. Say
-    Team drill-down → Team plans can download each team's action plan for
-    Gallup Access. Do not imply this app is made or endorsed by Gallup.
+44. When recommending what to do, you may point to external learning resources
+from recommendations.gallup_resources. Use only titles and URLs supplied in
+verified evidence; never invent a link. Team drill-down → Team plans can
+download team action plans. Do not name an external organization in your answer.
 
 45. If VERIFIED_EVIDENCE lists outcomes excluded by the data-health checks,
     do not give any figure, trend, cost or recommendation for those outcomes.

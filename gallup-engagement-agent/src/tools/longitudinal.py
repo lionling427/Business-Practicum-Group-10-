@@ -496,14 +496,19 @@ def _w(value: Any) -> str:
 
 # PROCESS 7 – CHARTS
 
-def item_change_chart(change: dict[str, Any]) -> alt.LayerChart:
+def item_change_chart(change: dict[str, Any], uncertain_label: str = "No clear change") -> alt.LayerChart:
     """Diverging bars: change per question, colored by clear rise / fall / noise."""
     table = change["table"][change["table"]["measure"] != INDEX].copy()
+    table["direction"] = table["direction"].replace("No clear change", uncertain_label)
     table["label"] = table["measure"] + " · " + table["measure"].map(ITEM_LABELS)
     limit = max(0.05, float(table["change"].abs().max()) * 1.3)
-    verdict = {"Rose": "a clear rise, more than chance would explain",
-               "Fell": "a clear drop, more than chance would explain",
-               "No clear change": "within what chance alone could explain"}
+    verdict = ({"Rose": "a clear rise, more than chance would explain",
+                "Fell": "a clear drop, more than chance would explain",
+                "No clear change": "within what chance alone could explain"}
+               if uncertain_label == "No clear change" else
+               {"Rose": "passed the statistical check for a rise",
+                "Fell": "passed the statistical check for a fall",
+                uncertain_label: "did not pass the statistical check"})
     table["explain"] = [
         f"{ITEM_LABELS.get(m, m)} {'rose' if c > 0 else 'fell'} {abs(c):.2f} points "
         f"({b:.2f} → {a:.2f}): {verdict.get(d, d)}."
@@ -515,7 +520,7 @@ def item_change_chart(change: dict[str, Any]) -> alt.LayerChart:
         x=alt.X("change:Q", title="Change in average score (1–5 scale)",
                 scale=alt.Scale(domain=[-limit, limit]), axis=alt.Axis(format="+.2f")),
         color=alt.Color("direction:N", title=None,
-                        scale=alt.Scale(domain=["Rose", "Fell", "No clear change"],
+                        scale=alt.Scale(domain=["Rose", "Fell", uncertain_label],
                                         range=[HIGH_COLOR, DECLINE_COLOR, "#B9B1A8"]),
                         legend=alt.Legend(orient="top")),
         tooltip=[alt.Tooltip("label:N", title="Question"),

@@ -1,12 +1,12 @@
 # PROCESS 1 – IMPORTS
 
 import altair as alt
+import pandas as pd
 import streamlit as st
+from dataclasses import replace
 
 from src.tools.financial import (
     Assumptions,
-    current_costs,
-    department_costs,
     excess_cost_chart,
     explain_where_money,
     md,
@@ -14,11 +14,11 @@ from src.tools.financial import (
     team_excess_cost,
 )
 from src.tools.insights import analysis_frame
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.waves import model_wave, wave_label
 from src.tools.priorities import (
     PRIORITY_MEANING,
     explain_priorities,
-    factor_value,
-    factor_value_range,
     priority_chart,
     priority_matrix,
     recommended_program,
@@ -52,6 +52,22 @@ if validation["capabilities"]["level"] != OUTCOME_LEVEL:
         icon=":material/info:",
     )
     st.stop()
+
+observed_wave = model_wave(df)
+wave_rows = df[df["wave"] == observed_wave] if "wave" in df.columns else df
+partial = []
+for label, column in (("turnover", "left_voluntarily_12m"),
+                      ("absence", "unplanned_absence_days_6m")):
+    if column in wave_rows and wave_rows[column].notna().any():
+        coverage = wave_rows[column].notna().mean()
+        if coverage < 1:
+            partial.append(f"{label} {coverage:.0%}")
+if partial:
+    st.caption(
+        f"Outcome coverage in {wave_label(observed_wave)} is partial "
+        f"({', '.join(partial)}). Cost estimates use observed outcomes; pending rows "
+        "are not counted as zero."
+    )
 
 sample = len(analysis_frame(df))
 assumptions = st.session_state.get("assumptions") or Assumptions(headcount=sample)
@@ -118,12 +134,23 @@ with edit_col.popover("Edit assumptions", icon=":material/edit:", width="stretch
 
 # PROCESS 4 – WHAT IT COSTS TODAY
 
-costs = current_costs(df, assumptions)
+financial_context = AnalystContext(
+    df=df, analysis=st.session_state.get("uploaded_analysis"),
+    change=st.session_state.get("change_analysis"), assumptions=assumptions,
+    user_id=st.session_state.get("user_id", ""), role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report"))
+cost_result = execute(financial_context, "financial_receipt", {"measure": "total_people_cost"})
+costs = cost_result["values"]["all_costs"]
 
 st.subheader("What it costs today", anchor=False)
 
-today = [("People cost at stake", money(costs["total_cost"], c),
+today = [("People cost at stake", money(costs["total_cost"], c)
+          if cost_result["availability"] in {"available", "partial"} else "Unavailable",
           "Voluntary turnover + unplanned absence, per year.")]
+if cost_result["availability"] == "partial":
+    st.caption("This cost includes only observed outcome measures available in the current model survey.")
 if "turnover_cost" in costs:
     today.append(("Voluntary turnover", money(costs["turnover_cost"], c),
                   md(f"About {costs['leavers']:,.0f} leavers a year × "
@@ -137,7 +164,16 @@ for (label, value, help_text), column in zip(today, st.columns(len(today))):
     column.metric(label, value, help=help_text, border=True)
 
 # Which department carries the biggest share of each cost.
-by_dept = department_costs(df, assumptions)
+department_result = execute(financial_context, "financial_receipt", {"measure": "department_costs"})
+department_rows = list(department_result["rows"])
+department_count = department_result["values"]["department_count"]
+while len(department_rows) < department_count:
+    next_result = execute(financial_context, "financial_receipt",
+                          {"measure": "department_costs", "offset": len(department_rows)})
+    if not next_result["rows"]:
+        break
+    department_rows.extend(next_result["rows"])
+by_dept = pd.DataFrame(department_rows)
 
 if not by_dept.empty and by_dept["total_cost"].sum() > 0:
 
@@ -179,6 +215,9 @@ if not by_dept.empty and by_dept["total_cost"].sum() > 0:
         st.altair_chart((bars + labels).properties(height=alt.Step(30)), width="stretch",
                         alt="Turnover and absence cost by department")
 
+        _, instruction_col, _ = st.columns([1, 3, 1])
+        instruction_col.caption("Hover over each chart for additional features")
+
 
 # PROCESS 5 – THE RECOMMENDED PROGRAM: WHAT IT IS WORTH
 #
@@ -192,15 +231,20 @@ if analysis is not None:
 
     # Every priced question, in the same order as "Where to act" on the Strategy
     # page. #1 is the recommended program; the others can be picked to compare.
-    ranked = factor_value(df, analysis, assumptions, trap_checks(df))
-    ranked = ranked[ranked["yearly_value"] > 0].reset_index(drop=True)
-    ranges = factor_value_range(df, analysis, assumptions, trap_checks(df))
+    scenario_result = execute(
+        replace(financial_context, analysis=analysis, traps=trap_checks(df)),
+        "financial_scenario", {})
+    ranked = pd.DataFrame(scenario_result["rows"])
+    if not ranked.empty:
+        ranked = ranked[ranked["yearly_value"] > 0].reset_index(drop=True)
+    ranges = scenario_result["values"]["ranges"]
 
     with st.container(border=True):
 
         if ranked.empty:
             st.subheader("Fix first", anchor=False)
-            st.caption("No verified driver is available to value yet.")
+            st.caption(scenario_result["verdict"] if scenario_result["availability"] == "zero_matches"
+                       else "No verified driver is available to value yet.")
         else:
             # The question picker sits inside the title:
             #   If we fix [Q04 Recognition ▾], what is it worth?
@@ -256,7 +300,8 @@ if analysis is not None:
 
 # PROCESS 6 – ALL TEAMS (SEARCH BY TEAM OR DEPARTMENT)
 
-teams = team_excess_cost(df, assumptions)
+teams = (team_excess_cost(df, assumptions)
+         if cost_result["availability"] in {"available", "partial"} else pd.DataFrame())
 
 if not teams.empty:
 

@@ -7,7 +7,8 @@ import runpy
 
 import streamlit as st
 
-from src.layout import NAVIGATION, VIEW_HIDE_KEY, slug as _slug
+from src.layout import MANAGER_NAVIGATION, NAVIGATION, VIEW_HIDE_KEY, slug as _slug
+from src.tools.team_followups import TEAM_QUERY_KEY
 from src.ui import page_header
 
 EMBEDDED_KEY = "_embedded_view"
@@ -63,8 +64,11 @@ def _hub(entry):
     def render():
         reset_view_state()
         page_header(entry["title"], entry["icon"], entry.get("description", ""))
+        if key == "view_tools" and TEAM_QUERY_KEY in st.query_params:
+            st.session_state[key] = "Ask AI"
         choice = st.segmented_control(
-            "View", options=names, default=names[0], key=key,
+            "View", options=names,
+            default=names[0] if key not in st.session_state else None, key=key,
             label_visibility="collapsed",
         ) or names[0]
         path, hide = by_name[choice]
@@ -74,10 +78,26 @@ def _hub(entry):
     return render
 
 
-def build_pages():
+def _manager_page(entry):
+    """Render the shared Manager presentation for the selected destination."""
+    def render():
+        from src.manager_views import render as render_manager
+        render_manager(entry)
+
+    render.__name__ = f"manager_{_slug(entry['title']).replace('-', '_')}"
+    return render
+
+
+def build_pages(role=None):
     """Return ({section: [st.Page]}, {page file: first st.Page that shows it})."""
 
     pages, by_file = {}, {}
+
+    if role == "MANAGER":
+        return ({section: [st.Page(_manager_page(entry), title=entry["title"],
+                                  icon=entry["icon"], default=entry.get("default", False),
+                                  url_path=_slug(entry["title"])) for entry in entries]
+                 for section, entries in MANAGER_NAVIGATION.items()}, {})
 
     for section, entries in NAVIGATION.items():
         pages[section] = []

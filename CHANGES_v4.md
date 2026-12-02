@@ -73,3 +73,145 @@ still say checker 3.0; the results are the same as 3.1.
 - **Before merging, run on a laptop:** `python -m pytest -v` and a browser smoke test
   (no upload, clean upload, dirty upload, and one long_* set merged into one CSV).
 - No `.env` was opened, copied or changed.
+
+---
+
+## 4. Subsequent EngagAI changes on `Sunee` (Nov 30-Dec 1, 2026)
+
+This section records three later commits. The v4 integration, results, and caveats above are a historical record; their test counts do **not** validate these later changes. Paths in the tables below are relative to `gallup-engagement-agent/` unless otherwise noted. The descriptions come from the committed diffs, not from a complete log of intermediate edits or live API calls.
+
+### 4.1 `a922c5f` - Add EngagAI analyst and shared result work (Nov 30)
+
+This broad commit introduced prototype authentication and role-scoped Manager pages, corrected Priority eligibility, added an authorized analytical result contract and catalog, and connected pages and Ask AI to those results. It also added session-bound conversation, selected-team/view handoffs, chart and deck artifacts, presentation documents, and focused tests.
+
+#### Application entry, roles, and navigation
+
+| File | Status | What changed |
+|---|---|---|
+| `app.py` | modified | Added login before upload/navigation, sign-out state clearing, ManagerID authorization after upload, authorized dataframe creation before analysis, Manager team scope selection, and upload/scope state invalidation. Manager uploads without an associated ManagerID stop safely. |
+| `src/auth.py` | **new** | Added separate `CEO_CFO`, `HR`, and `MANAGER` roles; five prototype accounts; latest-wave ManagerID-to-team resolution; and an authorized dataframe covering the Manager's currently assigned team(s). Credentials in this file are demo-only. |
+| `src/hub.py` | modified | Added role-aware page construction and a Manager page renderer. Preserved the Tools Ask AI tab when arriving through a team handoff. |
+| `src/layout.py` | modified | Added Manager navigation: Overview, Act, Predictions & Risk, Trust, and Tools. The full-access navigation remains for CEO/CFO and HR. |
+| `src/manager_views.py` | **new** | Added initial aggregate-only Manager Overview, Act, Predictions & Risk, Trust, and resources-only Tools pages; five-respondent team/wave reporting gate; and Manager Coach with verified-brief fallback. Manager chat and deck export were explicitly unavailable. |
+| `assets/engagai_logo_login.svg` | **new** | Added the horizontal logo used on the signed-out form. |
+
+#### Ask AI, shared results, and artifacts
+
+| File | Status | What changed |
+|---|---|---|
+| `app_pages/agent.py` | modified | Added general/team/view conversation selection, context banners and leave controls, current-evidence rebuilding, source display, result revalidation, chart/table/finding display, and a custom Board deck interface. Accepted AI output is identified separately from verified fallback content. |
+| `src/agent.py` | modified | Replaced a rigid report-shaped answer instruction with a concise conversational style for simple questions and follow-ups; retained evidence and claim constraints. |
+| `src/tools/agent_context.py` | modified | Distinguished unavailable Priority evidence from an assessed result; strengthened number/claim/source verification and sanitized issue codes for rejected answers. |
+| `src/tools/agent_dialogue.py` | **new** | Added session conversation threads bound to account, role, upload, scope, team, waves, reportability and assumptions; bounded recent accepted context; pending offers, goals and retry state; and superseded-thread handling. Rejected model text is not retained as accepted evidence. |
+| `src/tools/analyst_catalog.py` | **new** | Added authorized operations for retrieving existing overview, Q12, team, financial, scenario, prediction, change, strengths, audit and methodology results. Results carry rule, availability, wave/scope, ranking and provenance metadata. This layer calls existing analytical functions rather than defining a second calculation engine. |
+| `src/tools/result_contract.py` | **new** | Added versioned rule definitions, result bindings and IDs, availability/verdict handling, and current-context checks for stored results. |
+| `src/tools/analyst_runtime.py` | **new** | Added bounded model tool execution for result retrieval, findings, tables, charts and deck editing; checks for unsupported verdicts, plans and team references; and a verified fallback. |
+| `src/tools/analyst_artifacts.py` | **new** | Added session workspaces for result-backed findings/tables/charts, presentation revisions, pinned deck slides, chart rendering, preview, PDF export and explicit refresh from current results. |
+| `src/tools/team_evidence.py` | **new** | Added deterministic selected-team Priority and Needs attention explanation with separate waves, reportability and unavailable-evidence handling. |
+| `src/tools/team_followups.py` | **new** | Added HR team handoff, fresh authorized team-record building, bounded follow-up questions, team claim checks, Q12/flag responses and a Coach-based draft/fallback. |
+| `src/tools/view_handoff.py` | **new** | Added identifier-only view handoff and validation against the active upload/wave; handoff identifiers do not grant access or carry result values. |
+
+#### Page and analytical integration
+
+| File | Status | What changed |
+|---|---|---|
+| `app_pages/action_story.py` | modified | Obtained factor results through the shared catalog and distinguished an assessable zero-match result from unavailable Strategy evidence. |
+| `app_pages/audit.py` | modified | Read audit verdict and summary through the shared catalog. |
+| `app_pages/change.py` | modified | Used executed change results for charts and team movers, including suppression state. |
+| `app_pages/data_quality.py` | modified | Used a shared data-health result for its summary. |
+| `app_pages/financials.py` | modified | Read cost receipts, department costs and scenario outputs through current-assumption result records; distinguished partial availability from unavailable estimates. |
+| `app_pages/outcomes.py` | modified | Read the outcome trap-check states through a result record. |
+| `app_pages/overview.py` | modified | Used shared overview tile and scorecard results; bound the executive readout to their current values and respected scorecard suppression. |
+| `app_pages/predictions.py` | modified | Used shared group-risk and forecast results and their availability metadata. |
+| `app_pages/recommendations.py` | modified | Used shared lever results before building team plans. |
+| `app_pages/report_pack.py` | modified | Bound the Board/report pack to a current financial result and blocked stale financial content pending rebuild. |
+| `app_pages/scenarios.py` | modified | Used scenario result records and a wave/assumption comparison binding. |
+| `app_pages/strengths.py` | modified | Bound strengths and pilot outputs to current results; labeled demo strengths as illustration rather than team evidence. |
+| `app_pages/teams.py` | modified | Added the HR-only selected-team evidence panel and team Ask AI link; added a heatmap Ask AI link for CEO/CFO and HR. Used shared Priority result state and a distinct heatmap projection/ranking description. |
+| `src/tools/action_story.py` | modified | Added assessability metadata for Strategy's start-team evidence so missing outcomes are not described as zero qualifying teams. |
+| `src/tools/dashboard.py` | modified | Added `heatmap_projection` and refined watchlist ordering/metadata for the displayed heatmap. |
+| `src/tools/financial.py` | modified | Required observed numeric turnover/absence values before calculating the corresponding current cost; column presence alone no longer sufficed. |
+| `src/tools/insights.py` | modified | Corrected `team_scorecard` Priority selection: only rows meeting the rule with finite priority scores enter the capped ranking. Zero/fewer-than-cap qualifiers remain zero/fewer flags. |
+| `src/tools/recommendations.py` | modified | Applied reportability checks to team performance/item inputs and gap chart data; handled empty plan results. |
+| `src/tools/report_pack.py` | modified | Allowed the report pack to consume the same financial result ID/rows used by the application. |
+| `src/tools/visualization.py` | modified | Described heatmap order separately from Priority eligibility and stated how many displayed teams satisfy the separate Priority rule. |
+
+#### Documentation, data and tests included in this commit
+
+| File | Status | What changed |
+|---|---|---|
+| `docs/hr_ceo_presentation/HR_CEO_PRESENTATION_RISKS.md` | **new** | Added presenter-facing risks and caveats. |
+| `docs/hr_ceo_presentation/HR_CEO_PRESENTER_GUIDE.md` | **new** | Added a guide for presenting HR/CEO views. |
+| `docs/hr_ceo_presentation/HR_CEO_VISUAL_CALCULATION_MAPPING.md` | **new** | Mapped presentation visuals to calculations. |
+| `synthetic_data_v2/strengths_format.csv` | **new** | Added a strengths-input format example. |
+| `tests/test_agent_context.py` | modified | Updated Ask AI context/verification coverage. |
+| `tests/test_agent_dialogue.py` | **new** | Added conversation binding, context, clarification, offer and retry tests. |
+| `tests/test_analyst_workbench.py` | **new** | Added result retrieval, artifact, chart, deck and stale-result tests. |
+| `tests/test_app_pages.py` | modified | Updated page integration checks. |
+| `tests/test_auth.py` | **new** | Added account, authorization, scope and session-state checks. |
+| `tests/test_health_enforcement.py` | modified | Updated health-gate regression coverage. |
+| `tests/test_insights.py` | modified | Added Priority eligibility/cap regression coverage. |
+| `tests/test_manager_views.py` | **new** | Added initial Manager role/page checks. |
+| `tests/test_recommendations.py` | modified | Updated reportability/plan checks. |
+| `tests/test_report_pack.py` | modified | Updated report-pack result binding checks. |
+| `tests/test_result_contract.py` | **new** | Added typed result, availability, wave, assumption and ranking-basis checks. |
+| `tests/test_result_page_render.py` | **new** | Added focused result-to-page rendering checks. |
+| `tests/test_scenario.py` | modified | Updated scenario/result binding checks. |
+| `tests/test_strategy_binding.py` | modified | Updated Strategy binding checks. |
+| `tests/test_team_evidence.py` | **new** | Added selected-team Priority, risk-only, missing evidence and suppression cases. |
+| `tests/test_team_followups.py` | **new** | Added team handoff, grounded reply, plan and fallback tests. |
+| `tests/test_view_handoff.py` | **new** | Added heatmap view handoff and stale-context tests. |
+
+### 4.2 `0d9d878` - Improve Manager Overview charts and scorecard (Dec 1)
+
+| File | Status | What changed |
+|---|---|---|
+| `src/manager_views.py` | modified | Replaced Overview's Q12-question chart with an engaged-employees metric; placed gauge, survey trend and metric in equal-height cards. Added a 0-5 Q12 y-axis and light horizontal grid to the Manager survey trend. Added latest-wave reportable Q12 item averages and an Act horizontal bar chart: default three poorest, Filter with Default/Select all/individual items, Sort poorest/best, corresponding red/green palettes, and scores inside bars. Added Generate Manager Coaching Note with expand/collapse. Added a contextual Predictions Interpretation of Everyone versus Same people and a separate table for other wave pairs, including matched-person rose/fell/unchanged counts. |
+| `src/tools/longitudinal.py` | modified | Allowed the existing change chart to display the label `Statistically uncertain` for the no-clear-change category; the statistical calculation was not replaced. |
+| `tests/test_manager_views.py` | modified | Added checks for the Manager Q12 chart/filter, interpretation and wave table behavior. |
+
+### 4.3 `c6bf01a` - Refine manager views and engagement guidance (Dec 1)
+
+#### Manager behavior and shared brief
+
+| File | Status | What changed |
+|---|---|---|
+| `src/manager_views.py` | modified | Grouped the three Manager Overview visuals in one bordered area; tightened the introduction, added prior-wave respondent overlap and an Overview Focus pointer to Act/Predictions. Made the Manager-specific coaching focus the lowest reportable Q12 item in the team's latest survey. Split Act into bordered Where to start, What changed, coaching-note and chart sections. Added largest observed decline with its existing statistical-check status. Moved Filter/Sort controls inward, improved Coach fallback labeling, and rendered the Manager destination as `Predictions`. |
+| `src/tools/insights.py` | modified | Updated `brief_markdown` so the Manager-specific verified brief describes latest-wave scores and the lowest-item discussion focus without mislabeling the selected scope as the whole company; retained distinct wording for other briefs. |
+| `src/tools/manager_coach.py` | modified | Instructed the model not to name an external provider and fell back to the verified brief if its output did. |
+| `src/layout.py` | modified | Renamed the Manager navigation item from `Predictions & Risk` to `Predictions`. |
+
+#### User-facing wording and resources
+
+| File | Status | What changed |
+|---|---|---|
+| `app.py` | modified | Removed the named external provider from sidebar/help descriptions. |
+| `app_pages/engagement.py` | modified | Reworded the engagement-classification caveat without naming an external provider. |
+| `app_pages/overview.py` | modified | Reworded the benchmark comparison caveat. |
+| `app_pages/recommendations.py` | modified | Renamed the action-plan CSV download and action-planning resource labels to generic wording. |
+| `app_pages/strengths.py` | modified | Reworded strengths-input guidance and ownership/disclaimer text. |
+| `config/gallup_resources.json` | modified | Reworded resource titles/descriptions and reformatted Q12 link entries; the external reference URLs remained. |
+| `src/agent.py` | modified | Updated Ask AI instructions to use only supplied external-resource links without naming the provider. |
+| `src/tools/action_tools.py` | modified | Reworded external-resource and planning-platform labels and disclaimer. |
+| `src/tools/agent_context.py` | modified | Added a named-provider claim check and corrective instruction; reworded action-plan references. |
+| `src/tools/analyst_catalog.py` | modified | Reworded the Manager Coach basis caveat. |
+| `src/tools/report_pack.py` | modified | Reworded the exported report disclaimer. |
+| `src/tools/team_followups.py` | modified | Reworded selected-team action provenance and the planning prompt to avoid naming an external provider. |
+| `src/ui.py` | modified | Reworded the Q12 glossary definition. |
+
+#### Tests updated
+
+| File | Status | What changed |
+|---|---|---|
+| `tests/test_action_tools.py` | modified | Updated external-resource wording assertions. |
+| `tests/test_app_pages.py` | modified | Updated page-copy assertions. |
+| `tests/test_auth.py` | modified | Updated Manager navigation/role expectations. |
+| `tests/test_genai_reliability.py` | modified | Added or updated named-provider rejection coverage. |
+| `tests/test_manager_coach.py` | modified | Added or updated Coach fallback/provider-name coverage. |
+| `tests/test_manager_views.py` | modified | Added Manager Overview/Act/Predictions refinements and focus checks. |
+
+### 4.4 Validation boundary and remaining work
+
+The tables above are a **committed change log**, not a claim that every new feature passed a live browser session or a GW Azure OpenAI request. The commits include focused test code, but Git history alone does not establish the tests' exit status. The v4 test numbers in section 2 above precede these commits and must not be reused as their validation results.
+
+At the end of `c6bf01a`, CEO/CFO and HR share general Ask AI and the heatmap handoff, while the selected-team evidence panel and team-bound Ask AI handoff remain HR-only. Manager Tools remains a resources page without Ask AI or a custom deck. See `HANDOVER_REMAINING_WORK.md` for proposed next work; that handover file is currently local and untracked, so it is not part of these commits or automatically available to someone who pulls the branch.

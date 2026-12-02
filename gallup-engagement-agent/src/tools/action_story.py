@@ -251,6 +251,13 @@ def build_action_story(df: pd.DataFrame, analysis: dict | None = None,
     act, plans = _act(df, analysis, change_analysis, facts, factors, risks)
     worth = _money(df, a, facts, factors, excess)
     start = where_to_start(facts, plans, excess, a)
+    model_data = analysis_frame(df)
+    observed_cost = any(column in model_data and
+                        pd.to_numeric(model_data[column], errors="coerce").notna().any()
+                        for column in (TARGETS["turnover"][0], TARGETS["absence"][0]))
+    assessable_lists = sum(bool(r and r.get("status") == "useful") for r in risks.values())
+    assessable_lists += int(plans is not None) + int(observed_cost)
+    start_availability = "assessed" if assessable_lists >= 2 else "unassessable"
 
     parts = []
     if facts["expected_leavers"]:
@@ -276,6 +283,8 @@ def build_action_story(df: pd.DataFrame, analysis: dict | None = None,
     return {"headline": headline,
             "chapters": {"predict": predict, "act": act, "money": worth},
             "start_here": start, "next_steps": next_steps,
+            "start_availability": start_availability,
+            "start_assessable_lists": assessable_lists,
             "caution": ("Predictions are likelihoods, not certainties; values are links in your "
                         "data, not guarantees, and use the cost assumptions on Financials.")}
 

@@ -7,6 +7,8 @@ from src.agent import DEFAULT_DATASET
 from src.tools.analytics import analyze_dataframe
 from src.tools.audit import audit_sample
 from src.tools.financial import Assumptions
+from src.auth import HR
+from src.tools.analyst_catalog import AnalystContext, execute
 from src.tools.health_check import check_upload
 from src.tools.scenario import (
     contributions,
@@ -66,6 +68,17 @@ def test_bigger_lift_means_bigger_effect(data, analysis, a, lever):
     big = simulate(data, analysis, {lever: 0.6}, a)["totals"]["estimate"]["leavers"]
 
     assert 0 < small < big
+
+
+def test_scenarios_page_and_catalog_share_the_simulation(data, analysis, a, lever):
+    ctx = AnalystContext(data, analysis, None, a, "hr", HR, "upload-a", "upload-a:company")
+    arguments = {"lifts": {lever: 0.3}, "who": "low", "department": None,
+                 "ramp_months": 6, "quarters": 4}
+    catalog = execute(ctx, "scenario", arguments)
+    page_owner = simulate(data, analysis, {lever: 0.3}, a, "low", None, 6, 4)
+    assert catalog["availability"] in {"available", "partial"}
+    assert catalog["values"]["simulation"]["totals"] == page_owner["totals"]
+    assert catalog["rows"] == page_owner["path"].to_dict("records")
 
 
 def test_range_brackets_the_estimate(data, analysis, a, lever):

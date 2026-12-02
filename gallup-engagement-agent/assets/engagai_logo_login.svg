@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 64" role="img" aria-labelledby="title">
+  <title id="title">EngagAI — Engagement Intelligence</title>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#F3D77A"/>
+  <rect x="14" y="36" width="9" height="16" rx="3" fill="#2F6B3F"/>
+  <rect x="27.5" y="27" width="9" height="25" rx="3" fill="#2F6B3F"/>
+  <rect x="41" y="18" width="9" height="34" rx="3" fill="#1F4A2E"/>
+  <path d="M15 30 L32 20 L44 12" fill="none" stroke="#8C2A3A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="47" cy="10.5" r="4.5" fill="#8C2A3A"/>
+  <circle cx="47" cy="10.5" r="1.6" fill="#FFF8E1"/>
+  <text x="76" y="40" font-family="Inter, Arial, sans-serif" font-weight="700" font-size="34" letter-spacing="-0.5" fill="#1F4A2E">Engag<tspan fill="#C9A227">AI</tspan></text>
+  <text x="78" y="60" font-family="Inter, Arial, sans-serif" font-weight="500" font-size="10.5" letter-spacing="1.6" fill="#1F4A2E">ENGAGEMENT INTELLIGENCE</text>
+</svg>

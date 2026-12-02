@@ -2,10 +2,13 @@
 
 import streamlit as st
 
+
 from src.layout import hidden, where
 
 from src.tools.action_tools import DISCLAIMER, links_markdown, resources_for
-from src.tools.dashboard import team_watchlist
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.dashboard import heatmap_projection, team_watchlist
+from src.tools.financial import Assumptions
 from src.tools.data_ingestion import Q12_ITEMS
 from src.tools.insights import (
     MIN_TEAM_SIZE,
@@ -15,6 +18,10 @@ from src.tools.insights import (
     team_scorecard,
 )
 from src.tools.manager_coach import coach_brief
+from src.tools.team_evidence import selected_team_evidence
+from src.tools.team_followups import (
+    DEPARTMENT_QUERY_KEY, TEAM_QUERY_KEY, TEAM_ROLES, UPLOAD_QUERY_KEY, WAVE_QUERY_KEY)
+from src.tools.view_handoff import VIEW_QUERY_KEY
 from src.tools.strengths import strength_play, team_profiles
 from src.tools.prediction import (
     TARGETS,
@@ -69,6 +76,14 @@ for outcome, (column, _) in TARGETS.items():
 
 watchlist = team_watchlist(scorecard, risk_results)
 risk_ok = {o: r is not None and r["status"] == "useful" for o, r in risk_results.items()}
+priority_result = execute(AnalystContext(
+    df=df, analysis=analysis, change=st.session_state.get("change_analysis"),
+    assumptions=st.session_state.get("assumptions") or Assumptions(),
+    user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", "")),
+    "rank_teams", {"basis": "priority", "limit": 3})
 
 
 def risk_model_tests():
@@ -99,8 +114,11 @@ if hidden("teams.only_tests"):
 
 tiles = [
     ("Teams", f"{len(watchlist):,}", f"Teams with {MIN_TEAM_SIZE}+ people in {wave_label(model_wave(df))}."),
-    ("Priority teams", f"{int(watchlist['priority'].sum()):,}",
-     "Bottom quarter on their focus question and worse turnover or absence than the company."),
+    ("Priority teams", f"{priority_result['values']['total_matches']:,}"
+     if priority_result["availability"] in {"available", "zero_matches"} else "Unavailable",
+     "Bottom quarter on their focus question and worse turnover or absence than the company."
+     if priority_result["availability"] in {"available", "zero_matches"} else
+     "Needs tested analysis and observed turnover or absence outcomes."),
 ]
 for outcome in ["turnover", "absence"]:
     if risk_ok.get(outcome):
@@ -190,7 +208,7 @@ with watch_tab:
                 "focus_label": "Focus question",
                 "priority": st.column_config.CheckboxColumn("Priority"),
             },
-            alt="Teams ranked by how urgently they need support",
+            alt="Teams ordered by watchlist urgency score, then average Q12",
         )
 
         rows = event.selection.rows
@@ -204,21 +222,62 @@ with watch_tab:
             icon=":material/download:",
         )
 
+        if st.session_state.get("role") in TEAM_ROLES:
+            evidence = selected_team_evidence(
+                df, scorecard, shown.iloc[rows[0]] if rows else shown.iloc[0], risk_results)
+            with st.container(border=True):
+                st.markdown(f"**Why Team {selected_team} appears here**")
+                if not evidence["reportable"] or not evidence.get("consistent", True):
+                    st.write(evidence["message"])
+                else:
+                    st.caption(f"Priority uses {evidence['priority_wave']}."
+                               + (f" Risk bands use {evidence['risk_wave']}."
+                                  if evidence["risk_wave"] and evidence["risk_wave"] != evidence["priority_wave"]
+                                  else ""))
+                    st.write(evidence["priority_text"])
+                    st.caption(evidence["focus_line"])
+                    for comparison in evidence["outcomes"]:
+                        st.caption(comparison)
+                    st.write(evidence["risk_text"])
+                    if evidence["unavailable"]:
+                        st.caption("Unavailable: " + ", ".join(evidence["unavailable"]) + ".")
+                    st.caption("These are observed comparisons and modeled risk signals, not proof of cause and effect.")
+                if st.session_state.get("_ask_ai_nav_page"):
+                    st.page_link(
+                        st.session_state["_ask_ai_nav_page"],
+                        label="Ask AI about this team",
+                        icon=":material/chat:",
+                        query_params={TEAM_QUERY_KEY: str(selected_team),
+                                      UPLOAD_QUERY_KEY: st.session_state["upload_identity"],
+                                      WAVE_QUERY_KEY: str(model_wave(df)),
+                                      DEPARTMENT_QUERY_KEY: str(department or "")},
+                    )
+
 with heat_tab:
 
     items = [item for item in Q12_ITEMS if item in watchlist.columns]
     company_means = analysis_frame(df)[items].mean()
 
-    heatmap_story = explain_team_heatmap(watchlist, company_means)
+    heatmap = heatmap_projection(df, watchlist)
+    heatmap_story = explain_team_heatmap(heatmap["rows"], company_means)
     story_box(heatmap_story)
 
     st.altair_chart(
-        team_heatmap_chart(watchlist, company_means),
+        team_heatmap_chart(heatmap["rows"], company_means),
         width="stretch",
-        alt="Top 25 teams on the watchlist: each question vs the company average",
+        alt="First 25 teams by the stated ranking basis: reportable question scores versus company",
     )
 
     how_to_read(heatmap_story["how_to_read"])
+    if st.session_state.get("role") in TEAM_ROLES and st.session_state.get("_ask_ai_nav_page"):
+        st.page_link(
+            st.session_state["_ask_ai_nav_page"],
+            label="Ask AI about this heatmap",
+            icon=":material/chat:",
+            query_params={VIEW_QUERY_KEY: "team_drilldown.heatmap",
+                          UPLOAD_QUERY_KEY: st.session_state["upload_identity"],
+                          WAVE_QUERY_KEY: str(model_wave(df))},
+        )
 
 
 # PROCESS 5 – MANAGER COACH FOR THE SELECTED TEAM
@@ -264,7 +323,7 @@ with st.container(border=True):
             st.caption(f"Showing the verified brief instead. {note['reason']}")
 
     strengths = st.session_state.get("active_strengths")
-    if strengths is not None:
+    if strengths is not None and st.session_state.get("active_strengths_source") != "demo":
         profile = team_profiles(strengths, df, scorecard)
         row = profile[profile["team_id"] == selected_team] if not profile.empty else profile
         if not row.empty:
@@ -275,8 +334,9 @@ with st.container(border=True):
                        f"{strength_play(brief['focus']['item'], r['lead_domain'])}",
                        icon=":material/workspace_premium:")
     else:
-        st.caption(f":material/workspace_premium: Load strengths data under "
-                   f"{where('app_pages/strengths.py')} to tailor this plan to what the team does best.")
+        st.caption(f":material/workspace_premium: Load your own strengths data under "
+                   f"{where('app_pages/strengths.py')} to tailor this plan. "
+                   "Demo strengths are illustration only, not evidence about this team.")
 
     with st.expander(f"Manager learning: {brief['focus']['label']}",
                      icon=":material/school:"):

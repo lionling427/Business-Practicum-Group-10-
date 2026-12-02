@@ -4,14 +4,14 @@ import pandas as pd
 import streamlit as st
 
 from src.tools.financial import Assumptions, md, money
+from src.tools.analyst_catalog import AnalystContext, execute
+from src.tools.result_contract import scenario_comparison_binding
+from src.tools.waves import model_wave
 from src.tools.insights import ITEM_LABELS, analysis_frame
-from src.tools.priorities import factor_value
 from src.tools.scenario import (
     WHO,
-    contributions,
     explain_scenario,
     path_chart,
-    simulate,
     verified_links,
 )
 from src.ui import (
@@ -48,6 +48,14 @@ if analysis is None:
 assumptions = (st.session_state.get("assumptions")
                or Assumptions(headcount=len(analysis_frame(df))))
 c = assumptions.currency
+current_traps = trap_checks(df)
+scenario_context = AnalystContext(
+    df=df, analysis=analysis, change=st.session_state.get("change_analysis"),
+    assumptions=assumptions, user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report"), traps=current_traps)
 links = verified_links(analysis)
 verified_items = list(dict.fromkeys(links["item"]))
 
@@ -59,8 +67,8 @@ def item_name(item: str) -> str:
     return f"{item} · {ITEM_LABELS[item]}{mark}"
 
 
-factors = factor_value(df, analysis, assumptions, trap_checks(df))
-default_items = list(factors["item"].head(1)) or verified_items[:1]
+factors = pd.DataFrame(execute(scenario_context, "financial_scenario", {})["rows"])
+default_items = (list(factors["item"].head(1)) if "item" in factors else []) or verified_items[:1]
 
 
 departments = sorted(analysis_frame(df)["department"].dropna().unique()) \
@@ -100,8 +108,15 @@ if not lifts:
     st.info("Pick at least one question to see a scenario.", icon=":material/touch_app:")
     st.stop()
 
-result = simulate(df, analysis, lifts, assumptions, who,
-                  None if where == "Whole company" else where, ramp, quarters)
+scenario_record = execute(scenario_context, "scenario", {
+    "lifts": lifts, "who": who,
+    "department": None if where == "Whole company" else where,
+    "ramp_months": ramp, "quarters": quarters})
+if scenario_record["availability"] == "unassessable":
+    st.info("These selected questions have no verified outcome link in this upload; a value cannot be estimated.")
+    st.stop()
+result = scenario_record["values"]["simulation"]
+result["path"] = pd.DataFrame(result["path"])
 totals = result["totals"]["estimate"]
 low, high = result["value_range"]
 
@@ -142,8 +157,7 @@ with story_col:
 
 if len(lifts) > 1:
     with st.expander("Each question on its own", icon=":material/stacked_bar_chart:"):
-        parts = contributions(df, analysis, lifts, assumptions, who,
-                              None if where == "Whole company" else where)
+        parts = pd.DataFrame(scenario_record["values"]["contributions"])
         st.dataframe(parts.drop(columns=["item"]).round({"yearly_value": 0}), hide_index=True, width="stretch",
                      column_config={
                          "question": "Question", "lift": st.column_config.NumberColumn(
@@ -165,6 +179,10 @@ if len(lifts) > 1:
 
 # PROCESS 5 – COMPARE SCENARIOS
 
+comparison_binding = scenario_comparison_binding(scenario_context, model_wave(df))
+if st.session_state.get("saved_scenarios_binding") != comparison_binding:
+    st.session_state["saved_scenarios"] = []
+    st.session_state["saved_scenarios_binding"] = comparison_binding
 saved = st.session_state.setdefault("saved_scenarios", [])
 
 with st.container(border=True):

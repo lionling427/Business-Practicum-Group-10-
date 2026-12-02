@@ -11,6 +11,14 @@ from src.agent import DEFAULT_DATASET, PROJECT_ROOT
 
 APP = str(PROJECT_ROOT / "app.py")
 
+
+def _sign_in(at):
+    at.run()
+    at.text_input[0].set_value("executive")
+    at.text_input[1].set_value("EngagAI-Exec-2026")
+    at.button[0].click().run()
+    return at
+
 PAGES = [
     "app_pages/overview.py",
     "app_pages/ceo_brief.py",
@@ -70,7 +78,7 @@ def csv_bytes():
 def _app_with_upload(csv_bytes):
 
     at = AppTest.from_file(APP, default_timeout=180)
-    at.run()
+    _sign_in(at)
     at.file_uploader(key="data_file").upload("dev.csv", csv_bytes, "text/csv").run()
 
     return at
@@ -90,7 +98,7 @@ def _assert_clean(at, page):
 def test_pages_without_data_show_empty_state(page):
 
     at = AppTest.from_file(APP, default_timeout=60)
-    at.run()
+    _sign_in(at)
     _open(at, page).run()
 
     assert not at.exception, [e.value for e in at.exception]
@@ -155,7 +163,7 @@ def test_dates_without_wave_column_get_waves(csv_bytes):
     no_wave = pd.read_csv(__import__("io").BytesIO(csv_bytes)).drop(columns=["wave"])
 
     at = AppTest.from_file(APP, default_timeout=180)
-    at.run()
+    _sign_in(at)
     at.file_uploader(key="data_file").upload(
         "dates.csv", no_wave.to_csv(index=False).encode(), "text/csv"
     ).run()
@@ -198,7 +206,7 @@ def test_recommendations_page_builds_plans(csv_bytes):
     _assert_clean(at, "recommendations")
     assert any("Plan for each team" in h.value for h in at.subheader)
     assert any("Start with" in m.value or "Protect what works" in m.value for m in at.markdown)
-    assert any("Take it to Gallup action planning" in e.label for e in at.expander)
+    assert any("Action planning resources" in e.label for e in at.expander)
     assert any("element-great-managing" in m.value for m in at.markdown)
 
 
@@ -222,7 +230,7 @@ FIVE_YEAR_FILE = __import__("pathlib").Path.home() / "Downloads" / "gallup_q12_s
 def test_pages_with_five_year_file(page):
 
     at = AppTest.from_file(APP, default_timeout=240)
-    at.run()
+    _sign_in(at)
     at.file_uploader(key="data_file").upload(
         "gallup_q12_survey_5yr.csv", FIVE_YEAR_FILE.read_bytes(), "text/csv"
     ).run()
@@ -303,6 +311,7 @@ def test_strengths_page_with_demo_data(csv_bytes):
     assert any("Use each team's strengths" in h.value for h in at.subheader)
     assert any("Did strengths coaching work?" in h.value for h in at.subheader)
 
-    _open(at, "app_pages/teams.py").run()           # the coach now uses strengths
-    _assert_clean(at, "teams with strengths")
-    assert any("Use the team's strengths" in m.value for m in at.markdown)
+    _open(at, "app_pages/teams.py").run()           # demo strengths never tailor a real plan
+    _assert_clean(at, "teams with demo strengths")
+    assert not any("Use the team's strengths" in m.value for m in at.markdown)
+    assert any("Demo strengths are illustration only" in c.value for c in at.caption)

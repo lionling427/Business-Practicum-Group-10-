@@ -5,6 +5,8 @@ from datetime import date
 
 import streamlit as st
 
+from src.tools.analyst_catalog import AnalystContext, execute
+
 from src.tools.audit import (
     AREAS,
     STATUS_ORDER,
@@ -94,7 +96,15 @@ if audit is None:
 
 # PROCESS 5 – VERDICT AND HOW TO READ IT
 
-status, summary, detail = audit["verdict"]
+audit_result = execute(AnalystContext(
+    df=df, analysis=analysis, change=st.session_state.get("change_analysis"),
+    assumptions=assumptions, user_id=st.session_state.get("user_id", ""),
+    role=st.session_state.get("role", ""),
+    upload_signature=st.session_state.get("upload_signature", ""),
+    scope_signature=st.session_state.get("scope_signature", ""),
+    health_report=st.session_state.get("health_report"),
+    audit_result=audit), "audit_summary", {})
+status, summary, detail = audit_result["values"]["audit_verdict"]
 show = {"pass": st.success, "warn": st.warning, "fail": st.error}[status]
 show(f"**{summary}.** {detail}",
      icon={"pass": ":material/check_circle:", "warn": ":material/warning:",

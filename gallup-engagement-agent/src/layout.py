@@ -116,6 +116,17 @@ NAVIGATION = {
     ],
 }
 
+# Manager destinations use a shared aggregate-only presentation.
+MANAGER_NAVIGATION = {
+    "My teams": [
+        {"title": "Overview", "icon": ":material/dashboard:", "default": True},
+        {"title": "Act", "icon": ":material/target:"},
+        {"title": "Predictions", "icon": ":material/online_prediction:"},
+        {"title": "Trust", "icon": ":material/verified:"},
+        {"title": "Tools", "icon": ":material/build:"},
+    ],
+}
+
 # Sections hidden everywhere in this layout. Set to False to show again.
 #   predictions.monthly_risk          monthly model on separate person-month or demo data
 #   overview.key_findings             "Key findings" at the bottom of the overview

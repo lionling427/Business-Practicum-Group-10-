@@ -13,7 +13,7 @@ from typing import Any
 
 import pandas as pd
 
-from .insights import ITEM_LABELS, OUTCOME_INFO, analysis_frame, explain_finding, top_drivers
+from .insights import ITEM_LABELS, MIN_TEAM_SIZE, OUTCOME_INFO, Q12_ITEMS, analysis_frame, explain_finding, top_drivers
 from .visualization import add_engagement_status
 from .waves import latest_wave, wave_label
 
@@ -233,7 +233,7 @@ BAND_RANK = {"High": 2, "Elevated": 1, "Typical": 0}
 
 
 def team_watchlist(scorecard: pd.DataFrame, risk_results: dict | None) -> pd.DataFrame:
-    """Every reportable team in one list, most urgent first.
+    """Every reportable team ordered by urgency, with Q12 breaking ties.
 
     Urgency = priority flag (3) + 2 per High risk band + 1 per Elevated band.
     Risk bands come only from models that passed their test.
@@ -258,3 +258,29 @@ def team_watchlist(scorecard: pd.DataFrame, risk_results: dict | None) -> pd.Dat
     keep += [c for c in ITEM_LABELS if c in teams.columns]
     return (teams.sort_values(["urgency", "q12_average"], ascending=[False, True])
             [[c for c in keep if c in teams.columns]].reset_index(drop=True))
+
+
+def heatmap_projection(df: pd.DataFrame, watchlist: pd.DataFrame) -> dict[str, Any]:
+    """One shared, cell-suppressed descriptive view for page and catalog.
+
+    The watchlist still owns the ordering. A zero urgency score does not turn a
+    Q12 tie-break into evidence that a team meets an outcome-based rule.
+    """
+    shown = watchlist.copy()
+    data = analysis_frame(df)
+    suppressed = 0
+    if "team_id" in data and "team_id" in shown:
+        for item in (i for i in Q12_ITEMS if i in shown and i in data):
+            counts = data.groupby("team_id")[item].count()
+            allowed = shown["team_id"].map(counts).fillna(0).ge(MIN_TEAM_SIZE)
+            suppressed += int((~allowed).sum())
+            shown.loc[~allowed, item] = float("nan")
+            shown[item] = shown[item].round(3)
+    if "q12_average" in shown:
+        shown["q12_average"] = shown["q12_average"].round(3)
+    has_urgency = bool("urgency" in shown and shown["urgency"].gt(0).any())
+    basis = "urgency_then_q12" if has_urgency else "q12_descriptive"
+    return {"rows": shown, "ranking_basis": basis,
+            "rule": ("Existing watchlist urgency score, then lower average Q12 to break ties"
+                     if has_urgency else "Lower average Q12 score; descriptive survey ordering"),
+            "suppressed_item_cells": suppressed, "display_limit": 25}

@@ -8,7 +8,7 @@ import pytest
 
 import src.agent as agent
 from src.agent import DEFAULT_DATASET, ask_agent
-from src.tools.agent_context import BUILDERS, build_context, check_numbers, route_sections
+from src.tools.agent_context import BUILDERS, _teams, build_context, check_numbers, route_sections
 from src.tools.analytics import analyze_dataframe
 from src.tools.longitudinal import analyze_change
 from src.tools.waves import model_sample
@@ -78,6 +78,23 @@ def test_context_never_contains_employee_ids(data, context):
 def test_context_is_compact(context):
 
     assert len(json.dumps(context, default=str)) < 20_000
+
+
+def test_missing_outcome_values_do_not_make_legacy_sections_assessable(data):
+    frame = data.copy()
+    for column in ("left_voluntarily_12m", "unplanned_absence_days_6m", "performance_rating"):
+        frame[column] = float("nan")
+    sections = build_context(frame, None, sections=["teams", "predictions", "financials"])
+    assert "priority_teams" not in sections["teams"]
+    assert "not available" in sections["teams"]["note"]
+    assert "not been observed" in sections["predictions"]["note"]
+    assert "not been observed" in sections["financials"]["note"]
+
+
+def test_unrun_analysis_does_not_report_zero_priority_teams(data):
+    teams = _teams(data, None, None, None, risk_results={})
+    assert "priority_teams" not in teams
+    assert "Unavailable" in teams["priority_status"]
 
 
 # PROCESS 5 – NUMBER CHECK
