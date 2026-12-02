@@ -20,7 +20,7 @@ MANIFEST_ARGUMENT_KEYS = {
     "q12_items": {"scope", "id", "wave", "rank_by", "limit"},
     "team_evidence": {"team_id"},
     "coach_basis": {"team_id"},
-    "rank_teams": {"basis", "limit"},
+    "rank_teams": {"basis", "limit", "department", "attention_only"},
     "financial_receipt": {"measure"},
     "financial_scenario": set(),
     "scenario": {"lifts", "who", "department", "ramp_months", "quarters"},

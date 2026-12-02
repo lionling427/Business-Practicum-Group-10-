@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from src.auth import CEO_CFO, HR
+
 from src.layout import hidden
 
 from src.tools.action_tools import DISCLAIMER, links_markdown, resources_for
@@ -19,7 +19,8 @@ from src.tools.insights import (
 )
 from src.tools.manager_coach import coach_brief
 from src.tools.team_evidence import selected_team_evidence
-from src.tools.team_followups import DEPARTMENT_QUERY_KEY, TEAM_QUERY_KEY, UPLOAD_QUERY_KEY, WAVE_QUERY_KEY
+from src.tools.team_followups import (
+    DEPARTMENT_QUERY_KEY, TEAM_QUERY_KEY, TEAM_ROLES, UPLOAD_QUERY_KEY, WAVE_QUERY_KEY)
 from src.tools.view_handoff import VIEW_QUERY_KEY
 from src.tools.strengths import strength_play, team_profiles
 from src.tools.prediction import (
@@ -221,7 +222,7 @@ with watch_tab:
             icon=":material/download:",
         )
 
-        if st.session_state.get("role") == HR:
+        if st.session_state.get("role") in TEAM_ROLES:
             evidence = selected_team_evidence(
                 df, scorecard, shown.iloc[rows[0]] if rows else shown.iloc[0], risk_results)
             with st.container(border=True):
@@ -241,15 +242,16 @@ with watch_tab:
                     if evidence["unavailable"]:
                         st.caption("Unavailable: " + ", ".join(evidence["unavailable"]) + ".")
                     st.caption("These are observed comparisons and modeled risk signals, not proof of cause and effect.")
-                st.page_link(
-                    st.session_state["_ask_ai_nav_page"],
-                    label="Ask AI about this team",
-                    icon=":material/chat:",
-                    query_params={TEAM_QUERY_KEY: str(selected_team),
-                                  UPLOAD_QUERY_KEY: st.session_state["upload_identity"],
-                                  WAVE_QUERY_KEY: str(model_wave(df)),
-                                  DEPARTMENT_QUERY_KEY: str(department or "")},
-                )
+                if st.session_state.get("_ask_ai_nav_page"):
+                    st.page_link(
+                        st.session_state["_ask_ai_nav_page"],
+                        label="Ask AI about this team",
+                        icon=":material/chat:",
+                        query_params={TEAM_QUERY_KEY: str(selected_team),
+                                      UPLOAD_QUERY_KEY: st.session_state["upload_identity"],
+                                      WAVE_QUERY_KEY: str(model_wave(df)),
+                                      DEPARTMENT_QUERY_KEY: str(department or "")},
+                    )
 
 with heat_tab:
 
@@ -267,7 +269,7 @@ with heat_tab:
     )
 
     how_to_read(heatmap_story["how_to_read"])
-    if st.session_state.get("role") in {CEO_CFO, HR} and st.session_state.get("_ask_ai_nav_page"):
+    if st.session_state.get("role") in TEAM_ROLES and st.session_state.get("_ask_ai_nav_page"):
         st.page_link(
             st.session_state["_ask_ai_nav_page"],
             label="Ask AI about this heatmap",

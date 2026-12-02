@@ -2,7 +2,6 @@
 
 import streamlit as st
 
-from src.auth import HR
 from src.agent import ask_agent
 from src.tools.agent_context import (
     check_numbers,
@@ -35,6 +34,7 @@ from src.tools.team_followups import (
     UPLOAD_QUERY_KEY,
     WAVE_QUERY_KEY,
     DEPARTMENT_QUERY_KEY,
+    TEAM_ROLES,
     accept_team_link,
     answer_team_question,
     build_team_record,
@@ -88,7 +88,7 @@ TEAM_EXAMPLES = [
     "Why does this team need attention?",
     "Which observed comparison supports the flag?",
     "How should I read mixed or missing signals?",
-    "What evidence should HR verify next?",
+    "What evidence should we verify next?",
 ]
 
 link_requested = TEAM_QUERY_KEY in st.query_params
@@ -178,7 +178,7 @@ had_handoff = HANDOFF_KEY in st.session_state
 active_team = current_team_handoff(st.session_state)
 active_view = current_view_handoff(st.session_state) if active_team is None else None
 team_record = None
-if active_team is not None and df is not None and st.session_state.get("role") == HR:
+if active_team is not None and df is not None and st.session_state.get("role") in TEAM_ROLES:
     try:
         team_record = build_team_record(
             df, analysis, active_team, st.session_state.get("health_report"))
@@ -272,7 +272,7 @@ WELCOME = (
 )
 TEAM_WELCOME = (
     "Ask about this team's Priority and Needs attention signals, the observed comparisons, "
-    "missing evidence, or what HR should verify next. I can also draft a tentative plan "
+    "missing evidence, or what to verify next. I can also draft a tentative plan "
     "for a goal you choose, using the same focus and project-curated practices as Manager Coach."
 )
 welcome = TEAM_WELCOME if active_team else WELCOME

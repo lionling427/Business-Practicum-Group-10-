@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from src.tools.report_pack import Branding, slide_previews, to_pdf
+from src.tools.report_pack import Branding, slide_previews, to_pdf, to_pptx
 from src.tools.analyst_catalog import EvidenceUnavailable, execute, revalidate_result
 
 
@@ -125,7 +125,10 @@ def render_chart(thread, artifact):
             "line": alt.Chart(frame).mark_line(point=True),
             "point": alt.Chart(frame).mark_point()}[spec["chart_type"]]
     x_type = "Q" if pd.api.types.is_numeric_dtype(frame[x]) else "N"
-    enc = {"x": alt.X(f"{x}:{x_type}", title=x.replace("_", " ")),
+    # Nominal axes keep the result's own row order (for example a ranking rule's
+    # order) instead of Altair's default alphabetical sort.
+    enc = {"x": alt.X(f"{x}:{x_type}", title=x.replace("_", " "),
+                      sort=None if x_type == "N" else "ascending"),
            "y": alt.Y(f"{y}:Q", title=f"{y.replace('_', ' ')} ({result['unit']})"),
            "tooltip": list(frame.columns)}
     if spec.get("color"):
@@ -259,10 +262,31 @@ def deck_slides(thread, *, ctx=None):
         elif pinned["kind"] == "chart":
             base["chart"] = _chart_png(thread, pinned)
         else:
-            base["bullets"].append(json.dumps(result["values"] or result["rows"][:3],
-                                              default=str)[:600])
+            base["bullets"].extend(finding_lines(result))
         slides.append(base)
     return slides
+
+
+def _readable(value):
+    if isinstance(value, float):
+        return f"{value:.2f}"
+    if isinstance(value, dict):
+        return ", ".join(f"{k.replace('_', ' ')}: {_readable(v)}" for k, v in value.items()
+                         if not isinstance(v, (dict, list)))
+    if isinstance(value, list):
+        return "; ".join(_readable(v) for v in value[:3])
+    return str(value)
+
+
+def finding_lines(result, limit=6):
+    """Short, readable bullets of a verified result's own values (no new numbers)."""
+    values = result.get("values") or {}
+    lines = [f"{key.replace('_', ' ').capitalize()}: {_readable(value)}"
+             for key, value in values.items()
+             if value not in (None, "", [], {}) and key not in {"goal", "available"}]
+    if not lines:
+        lines = [_readable(row) for row in (result.get("rows") or [])[:3]]
+    return [line[:220] for line in lines[:limit]]
 
 
 def preview_and_pdf(thread, name="Your organization", *, ctx=None):
@@ -273,6 +297,16 @@ def preview_and_pdf(thread, name="Your organization", *, ctx=None):
         raise ArtifactError("Add a table or chart before exporting the custom deck.")
     branding = Branding(company=name)
     return slide_previews(slides, branding, dpi=50), to_pdf(slides, branding)
+
+
+def export_pptx(thread, name="Your organization", *, ctx=None):
+    """PowerPoint export with the same current-authorization gate as the PDF."""
+    if ctx is None:
+        raise ArtifactError("Current authorization is required before preview or export.")
+    slides = deck_slides(thread, ctx=ctx)
+    if len(slides) < 2:
+        raise ArtifactError("Add a table or chart before exporting the custom deck.")
+    return to_pptx(slides, Branding(company=name))
 
 
 def refresh_manifest(thread, ctx, manifest):

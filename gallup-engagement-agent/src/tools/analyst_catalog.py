@@ -15,6 +15,7 @@ from src.tools.action_story import MAX_START_TEAMS, build_action_story
 from src.tools.dashboard import heatmap_projection, kpi_tiles, latest_responses, team_watchlist, wave_summary
 from src.tools.financial import Assumptions, current_costs, department_costs, engagement_value
 from src.tools.insights import ITEM_LABELS, MIN_TEAM_SIZE, PRIORITY_SHARE, Q12_ITEMS, WORKDAYS_PER_YEAR, analysis_frame, dollar_impact, manager_brief, team_scorecard
+from src.tools.manager_coaching import manager_coaching_brief
 from src.tools.longitudinal import INDEX, explain_team_change, item_change, survey_waves, team_change
 from src.tools.prediction import employee_risk_by_group, forecast_engagement, team_risk
 from src.tools.priorities import factor_value, factor_value_range
@@ -27,6 +28,11 @@ from src.tools.team_followups import build_team_record
 from src.tools.traps import run_trap_checks
 from src.tools.waves import latest_wave, model_wave
 from src.tools.visualization import SCOPE_COLUMNS, _respondents, build_overview, item_results
+
+
+# A stored result may hold every row of its bounded top-N (for charts built from
+# its result ID). What the model sees is trimmed separately in analyst_runtime.
+MAX_STORED_RESULT_CHARS = 60000
 
 
 class EvidenceUnavailable(ValueError):
@@ -139,7 +145,7 @@ def _result(ctx, operation, args, *, measure, unit, wave=None, n=None, rows=None
               "binding": binding, "verdict": verdict(availability, ranking_basis=ranking_basis,
                                                       rule_id=definition.rule_id),
               "claim_ids": [f"{definition.rule_id}:{availability}"]}
-    if len(json.dumps(result, default=str)) > 9000:
+    if len(json.dumps(result, default=str)) > MAX_STORED_RESULT_CHARS:
         raise EvidenceUnavailable("That result is too large for one answer; request fewer rows or a narrower scope.")
     result["result_id"] = result_id(binding, operation, args, result)
     return result
@@ -492,9 +498,17 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                        missing={"suppressed_items": len(items) - len(rows)},
                        rule=f"Item means ranked by {basis}; negative gap is below {'authorized manager scope' if ctx.role == MANAGER else 'company'}",
                        caveat="Descriptive scores; Team drill-down Priority has a separate rule.",
-                       source="Team drill-down" if scope == "team" else "Overview",
+                       source=("Act" if ctx.role == MANAGER else "Team drill-down") if scope == "team" else "Overview",
                        ranking_basis="q12_descriptive", display_limit=limit)
     if operation == "team_evidence":
+        if ctx.role == MANAGER:
+            # Priority and Needs attention rank a team against the organization;
+            # rebuilding them inside one Manager's scope would mislabel the
+            # comparison, and the organization baseline is outside this scope.
+            raise EvidenceUnavailable(
+                "Priority and Needs attention compare teams across the organization, so they are "
+                "not available in Manager view. Ask about Q12 questions, change, the engagement "
+                "forecast, observed outcomes or the Act coaching basis instead.")
         team = str(args.get("team_id") or ctx.selected_team or "").upper()
         data, _ = _wave_frame(ctx)
         _group(ctx, data, "team", team)
@@ -507,6 +521,28 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                        values=facts, rule="Priority observed criteria; separate Needs attention risk bands",
                        caveat=facts["interpretation_limit"], source="Team drill-down",
                        evidence_type="observed rule and separate modeled risk")
+    if operation == "coach_basis" and ctx.role == MANAGER:
+        team = str(args.get("team_id") or ctx.selected_team or "").upper()
+        data, wave = _wave_frame(ctx)
+        _group(ctx, data, "team", team)
+        try:
+            # The same owner as the Manager Act page and its coaching note.
+            brief = manager_coaching_brief(ctx.df, team, analysis=ctx.analysis)
+        except (KeyError, ValueError) as exc:
+            raise EvidenceUnavailable("The Act coaching basis is unavailable for this team and survey.") from exc
+        focus = dict(brief["focus"])
+        focus["authorized_scope"] = focus.pop("company")
+        return _result(ctx, operation, args, measure="suggested practices", unit="proposal",
+                       wave=wave, n=brief["employees"],
+                       values={"focus": focus, "actions": brief["actions"],
+                               "questions": brief["questions"], "goal": args.get("goal"),
+                               "focus_basis": brief["focus_basis"],
+                               "survey_wave": brief["survey_wave"],
+                               "comparison_population": "authorized manager scope"},
+                       rule="Manager Act focus (lowest reportable latest-survey Q12 item) and project-written ACTION_LIBRARY",
+                       caveat="Discuss and test these practices with the team; they are project-curated suggestions, "
+                              "not proven remedies, and no causal effect is promised.",
+                       source="Manager Coach", evidence_type="suggested practice")
     if operation == "coach_basis":
         team = str(args.get("team_id") or ctx.selected_team or "").upper()
         data, _ = _wave_frame(ctx, model_wave(ctx.df))
@@ -826,6 +862,36 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                     except ValueError:
                         pass
             table = team_watchlist(card, risks)
+            if basis == "watchlist":
+                # The page's own filters: department, and "Only teams that need attention".
+                department = args.get("department")
+                if department:
+                    if "department" not in table:
+                        raise EvidenceUnavailable("This upload has no departments.")
+                    table = table.loc[table["department"].astype("string").str.casefold()
+                                      .eq(str(department).casefold())]
+                    if table.empty:
+                        raise EvidenceUnavailable("That department has no reportable teams.")
+                if args.get("attention_only"):
+                    assessable = ((bool(observed) and ctx.analysis is not None) or
+                                  any(r is not None and r.get("status") == "useful" for r in risks.values()))
+                    if not assessable:
+                        return _result(ctx, operation, args, measure="team ranking", unit="ordered teams",
+                                       wave=model_wave(ctx.df), rows=[],
+                                       rule="Needs attention: Priority or a useful-model High/Elevated risk band",
+                                       source="Team drill-down", availability="unassessable",
+                                       missing={"required": "tested outcome analysis or a useful risk model"},
+                                       ranking_basis="watchlist", display_limit=limit,
+                                       caveat="Survey-only Q12 ordering cannot establish Needs attention.",
+                                       evidence_type="decision rule")
+                    table = table.loc[table["needs_attention"]]
+                    if table.empty:
+                        return _result(ctx, operation, args, measure="team ranking", unit="ordered teams",
+                                       wave=model_wave(ctx.df), rows=[], values={"total_matches": 0},
+                                       rule="Needs attention: Priority or a useful-model High/Elevated risk band",
+                                       source="Team drill-down", availability="zero_matches",
+                                       ranking_basis="watchlist", display_limit=limit,
+                                       evidence_type="decision rule")
             if basis == "heatmap":
                 projection = heatmap_projection(ctx.df, table)
                 table = projection["rows"]
@@ -914,7 +980,12 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
             focus = card.loc[team]
             if isinstance(focus, pd.DataFrame):
                 focus = focus.iloc[0]
-            rows.append({"team_id": team, "department": row.get("department"),
+            q12 = pd.to_numeric(pd.Series([focus.get("q12_average")]), errors="coerce").iloc[0]
+            urgency = pd.to_numeric(pd.Series([row.get("urgency")]), errors="coerce").iloc[0]
+            rows.append({"rank": len(rows) + 1, "team_id": team, "department": row.get("department"),
+                         # Numeric fields let a chart be built from this same result ID.
+                         "q12_average": round(float(q12), 3) if pd.notna(q12) else None,
+                         "urgency": int(urgency) if pd.notna(urgency) else None,
                          "focus_item": focus["focus_item"],
                          "focus_label": focus["focus_label"],
                          "suggested_action": manager_brief(ctx.df, team, ctx.analysis)["actions"][0],
@@ -925,10 +996,23 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                          "absence_risk": row.get("absence_risk")})
         if not rows:
             raise EvidenceUnavailable("No ranked team has a reportable scorecard result in this wave.")
+        ranking_basis = basis
+        values = {"total_matches": len(table)}
+        if basis == "watchlist":
+            # Same rule as the page and heatmap: without any urgency signal the
+            # order is a descriptive Q12 tie-break, not outcome-based urgency.
+            has_urgency = bool("urgency" in table and pd.to_numeric(table["urgency"], errors="coerce").gt(0).any())
+            ranking_basis = "urgency_then_q12" if has_urgency else "q12_descriptive"
+            values["needs_attention_teams"] = int(table["needs_attention"].sum()) if "needs_attention" in table else 0
+            if not has_urgency:
+                rule = "Lower average Q12 score; descriptive survey ordering (no team has watchlist urgency)"
+        if (rows and all(r["q12_average"] is None for r in rows)):
+            for r in rows:
+                r.pop("q12_average")
         return _result(ctx, operation, args, measure="team ranking", unit="ordered teams",
                        wave=model_wave(ctx.df), rows=rows,
-                       values={"total_matches": len(table)}, rule=rule, source=source,
-                       ranking_basis=basis, display_limit=limit,
+                       values=values, rule=rule, source=source,
+                       ranking_basis=ranking_basis, display_limit=limit,
                        decision_cap=(MAX_START_TEAMS if basis == "strategy" else
                                      max(5, int(round(len(card) * PRIORITY_SHARE)))
                                      if basis == "priority" else None),

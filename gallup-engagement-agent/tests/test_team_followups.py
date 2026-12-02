@@ -58,6 +58,39 @@ def test_handoff_clears_on_upload_role_or_session_change():
         assert followups.HANDOFF_KEY not in state
 
 
+@pytest.mark.parametrize("role", ["HR", "CEO_CFO"])
+def test_team_link_accepts_current_upload_for_hr_and_ceo_cfo(role):
+    state = {"authenticated": True, "role": role, "user_id": role.lower(),
+             "upload_signature": "upload-A", "upload_identity": "session-upload-A",
+             "uploaded_data": _priority_fixture(12, 2)}
+    assert followups.accept_team_link(state, "T000", "session-upload-A")
+    assert followups.current_team_handoff(state) == "T000"
+    assert not followups.accept_team_link(dict(state), "T000", "session-upload-B")
+
+
+def test_handoff_is_bound_to_the_role_and_user_that_started_it():
+    for change in ({"role": "CEO_CFO"}, {"user_id": "someone-else"}):
+        state = {"authenticated": True, "role": "HR", "user_id": "hr",
+                 "upload_signature": "upload-A"}
+        followups.start_team_handoff(state, "T000", "upload-A")
+        state.update(change)
+        assert followups.current_team_handoff(state) is None
+        assert followups.HANDOFF_KEY not in state
+
+
+def test_ceo_cfo_and_hr_rebuild_identical_team_evidence():
+    data = _priority_fixture(12, 2)
+    records = {}
+    for role in ("HR", "CEO_CFO"):
+        state = {"authenticated": True, "role": role, "user_id": role,
+                 "upload_signature": "upload-A", "upload_identity": "id-A",
+                 "uploaded_data": data}
+        assert followups.accept_team_link(state, "T000", "id-A")
+        records[role] = _record(followups.current_team_handoff(state), data)
+    assert records["HR"]["status"] == "ready"
+    assert records["HR"] == records["CEO_CFO"]
+
+
 def test_rebuild_binds_evidence_to_selected_team_only():
     record = _record()
     assert record["status"] == "ready"

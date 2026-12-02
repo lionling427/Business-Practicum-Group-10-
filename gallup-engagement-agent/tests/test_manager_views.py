@@ -17,6 +17,10 @@ def manager_page(title, count=8, selected="All my teams", multiple=False):
     if selected != "All my teams":
         df = df[df.team_id.eq(selected)]
     st.session_state.update(authenticated=True, role="MANAGER", manager_id="M000004",
+                            user_id="M000004", upload_signature="upload-A",
+                            upload_identity="identity-A",
+                            scope_signature=f"upload-A:M000004:{selected}",
+                            authorized_team_ids=tuple(sorted(df.team_id.unique())),
                             selected_manager_scope=selected, uploaded_data=df,
                             uploaded_validation=validate_uploaded_data(df))
     render({"title": title, "icon": ":material/groups:"})
@@ -31,7 +35,8 @@ def test_manager_pages_render_aggregates_only():
         else:
             assert not at.dataframe
         assert not at.get("download_button")
-        assert not at.chat_input
+        # Only Tools offers the team-scoped Manager Ask AI.
+        assert bool(at.chat_input) == (title == "Tools")
         assert not at.segmented_control
         assert not any("unavailable for the selected" in e.value for e in at.info)
         if title == "Overview":
@@ -97,7 +102,7 @@ def test_manager_q12_scores_use_latest_reportable_items():
 def test_manager_coaching_note_can_collapse_and_reopen():
     at = AppTest.from_function(manager_page, args=("Act", 8, "T0"), default_timeout=30)
     at.session_state["coach_notes"] = {
-        (None, "T0"): {"source": "deterministic", "text": "verified fallback"}
+        ("upload-A:M000004:T0", "T0"): {"source": "deterministic", "text": "verified fallback"}
     }
     at.run()
     assert not at.exception
