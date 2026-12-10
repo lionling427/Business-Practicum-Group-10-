@@ -20,7 +20,7 @@ RULE_VERSIONS = {
     "rank_teams.watchlist": 1, "rank_teams.productivity": 1,
     "rank_teams.heatmap": 1,
     "financial_receipt": 1, "financial_scenario": 1, "scenario": 1,
-    "coach_basis": 1, "recommendation_levers": 1, "findings": 1,
+    "coach_basis": 2, "recommendation_levers": 1, "findings": 1,
     "change": 1, "forecast": 1, "group_risk": 1, "strengths": 1,
     "strengths_pilot": 1,
     "data_health": 1, "audit_summary": 1, "analytical_traps": 1,
@@ -30,7 +30,9 @@ AVAILABILITY = frozenset({"available", "partial", "zero_matches", "unassessable"
                           "blocked", "suppressed"})
 ISSUE_CODES = frozenset({"evidence_unavailable", "insufficient_population",
                          "unsupported_operation", "invalid_request", "provider_failure",
-                         "unexpected_failure", "verification_failure"})
+                         "unexpected_failure", "verification_failure", "result_limit",
+                         "unsupported_visual", "stale_artifact", "artifact_limit",
+                         "interaction_limit"})
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,8 @@
 from streamlit.testing.v1 import AppTest
 
 
-def manager_page(title, count=8, selected="All my teams", multiple=False):
+def manager_page(title, count=8, selected="All my teams", multiple=False,
+                 health_report=None):
     import pandas as pd
     import streamlit as st
     from src.manager_views import render
@@ -19,6 +20,8 @@ def manager_page(title, count=8, selected="All my teams", multiple=False):
     st.session_state.update(authenticated=True, role="MANAGER", manager_id="M000004",
                             selected_manager_scope=selected, uploaded_data=df,
                             uploaded_validation=validate_uploaded_data(df))
+    if health_report is not None:
+        st.session_state["health_report"] = health_report
     render({"title": title, "icon": ":material/groups:"})
 
 
@@ -32,10 +35,11 @@ def test_manager_pages_render_aggregates_only():
             assert not at.dataframe
         if title == "Tools":
             assert at.get("download_button")
+            assert all("PowerPoint" in button.label for button in at.get("download_button"))
             assert at.chat_input
             assert any(tab.label == "Ask AI" for tab in at.tabs)
             assert any(tab.label == "Board deck" for tab in at.tabs)
-            assert any(tab.label == "Resources" for tab in at.tabs)
+            assert not any(tab.label == "Resources" for tab in at.tabs)
         else:
             assert not at.get("download_button")
             assert not at.chat_input
@@ -49,15 +53,16 @@ def test_manager_pages_render_aggregates_only():
             assert any(b.label == "Generate Manager Coaching Note" for b in at.button)
 
 
-def test_manager_tools_has_chat_deck_and_resources():
+def test_manager_tools_has_chat_and_deck_without_resources():
     at = AppTest.from_function(
         manager_page, args=("Tools", 8, "T0"), default_timeout=60).run()
     assert not at.exception, [e.value for e in at.exception]
     assert at.chat_input
     assert at.get("download_button")
+    assert all("PowerPoint" in button.label for button in at.get("download_button"))
     labels = [tab.label for tab in at.tabs]
-    assert labels == ["Ask AI", "Board deck", "Resources"]
-    assert any("Team action resources" in item.value for item in at.subheader)
+    assert labels == ["Ask AI", "Board deck"]
+    assert not any("Team action resources" in item.value for item in at.subheader)
     assert "T0" in at.session_state["selected_manager_scope"]
 
 
@@ -69,7 +74,11 @@ def test_single_team_coach_and_privacy():
     for title in ("Overview", "Act", "Predictions", "Trust", "Tools"):
         at = AppTest.from_function(manager_page, args=(title, 4, "T0"), default_timeout=30).run()
         assert not at.exception
-        assert any("minimum of 5" in e.value for e in at.info)
+        if title == "Trust":
+            assert any("reporting minimum is not met" in e.value for e in at.info)
+            assert not at.metric and not at.expander
+        else:
+            assert any("minimum of 5" in e.value for e in at.info)
         assert not at.button
 
 
@@ -280,3 +289,104 @@ def test_manager_decline_uncertain_and_unavailable_are_not_overstated():
     suppressed.loc[(suppressed.wave.eq(2)) & (suppressed.employee_id.isin([f"E{i}" for i in range(4)])),
                    "responded"] = 0
     assert "do not have enough reportable" in manager_largest_decline(suppressed)
+
+
+def _trust_frame(waves=(1, 2, 3), teams=("T0",), outcomes=False):
+    import pandas as pd
+    rows = []
+    for wave in waves:
+        for team in teams:
+            for person in range(8):
+                row = {"employee_id": f"{team}-E{person}", "team_id": team,
+                       "manager_id": "M000004", "wave": wave, "responded": 1,
+                       **{f"Q{q:02d}": 2 + (person + q + wave) % 4 for q in range(1, 13)}}
+                if outcomes:
+                    row["left_voluntarily_12m"] = float(person == 0) if wave == waves[0] else float("nan")
+                rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def test_manager_trust_survey_only_and_forecast_states():
+    from src.manager_views import manager_trust_summary
+    from src.tools.prediction import forecast_engagement
+
+    single = _trust_frame(waves=(1,))
+    one = manager_trust_summary(single, {})
+    assert one["Current survey"][0] == "Available"
+    assert one["Changes across waves"][0] == "Unavailable"
+    assert one["Outcome context for coaching"][0] == "Unavailable"
+    assert one["Next-survey forecast"][0] == "Unavailable"
+    multi = _trust_frame(teams=("T0", "T1"))
+    status = manager_trust_summary(multi, {})
+    assert status["Changes across waves"][0] == "Available"
+    assert (status["Next-survey forecast"][0] == "Available") == forecast_engagement(multi)["available"]
+
+
+def test_manager_trust_keeps_survey_and_model_waves_separate():
+    from src.manager_views import manager_trust_summary
+
+    frame = _trust_frame(waves=(1, 2, 3, 4), outcomes=True)
+    status = manager_trust_summary(frame, {})
+    assert "wave 4" in status["Current survey"][1]
+    assert "wave 1" in status["Outcome context for coaching"][1]
+    assert status["Outcome context for coaching"][0] == "Available"
+
+
+def test_manager_trust_supported_caution_and_older_check_wave():
+    from src.manager_views import manager_trust_summary
+
+    frame = _trust_frame(waves=(1, 2, 3))
+    warning = {"code": "NR_DATA", "status": "WARN", "check": "Nonrespondents",
+               "detail": "Only completed surveys"}
+    latest = manager_trust_summary(frame, {"summary": {"base_wave": 3},
+                                           "checks": [warning]})
+    assert latest["Current survey"][0] == "Use with care"
+    assert "Nonresponse bias" in latest["Current survey"][1]
+    older = manager_trust_summary(frame, {"summary": {"base_wave": 1},
+                                          "checks": [warning]})
+    assert older["Current survey"][0] == "Available"
+
+
+def test_manager_trust_blocked_multiteam_scope_is_fixed_and_private():
+    at = AppTest.from_function(manager_page, args=("Trust", 4, "All my teams", True),
+                               default_timeout=30).run()
+    assert not at.exception
+    assert len(at.info) == 1 and "reporting minimum" in at.info[0].value
+    assert not at.metric and not at.expander and not at.dataframe
+    assert not any("T0" in value or "T1" in value for value in
+                   [item.value for item in at.info])
+
+
+def test_manager_trust_health_block_does_not_show_check_detail():
+    report = {"summary": {"blocked_outcomes": ["all"]},
+              "checks": [{"code": "INT_DUPLICATE", "status": "FAIL",
+                          "check": "Duplicate employee", "detail": "PRIVATE_SMALL_CELL"}]}
+    at = AppTest.from_function(manager_page, args=("Trust", 8, "T0", False, report),
+                               default_timeout=30).run()
+    assert not at.exception
+    assert len(at.info) == 1 and "reporting minimum" in at.info[0].value
+    assert "PRIVATE_SMALL_CELL" not in " ".join(
+        item.value for item in [*at.info, *at.markdown, *at.error])
+    assert not at.metric and not at.expander
+
+
+def test_manager_trust_technical_details_exclude_subgroup_values():
+    report = {"summary": {"checks_run": 2, "pass": 0, "warn": 2, "fail": 0,
+                          "base_wave": 3, "blocked_outcomes": []},
+              "checks": [
+                  {"code": "NR_DATA", "status": "WARN", "check": "Nonrespondents",
+                   "detail": "Only completed surveys"},
+                  {"code": "NR_GAP_department", "status": "WARN",
+                   "check": "Response gap by department",
+                   "detail": "PRIVATE_SUBGROUP has fewer than five people"}]}
+    at = AppTest.from_function(manager_page, args=("Trust", 8, "T0", False, report),
+                               default_timeout=30).run()
+    assert not at.exception
+    assert [metric.value for metric in at.metric] == ["2", "0", "2", "0"]
+    rendered = " ".join(item.value for item in [*at.markdown, *at.info])
+    assert "Only completed surveys" in rendered
+    assert "Nonresponse bias could not be checked" in rendered
+    assert "Passed means a specific check found no issue" in rendered
+    assert any("Some check details are omitted" in item.value for item in at.caption)
+    assert "PRIVATE_SUBGROUP" not in rendered
+    assert any(exp.label == "Technical details" for exp in at.expander)

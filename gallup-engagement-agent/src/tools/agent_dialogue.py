@@ -19,7 +19,7 @@ MANIFEST_ARGUMENT_KEYS = {
     "series": {"measure", "group_by", "wave", "compare_to"},
     "q12_items": {"scope", "id", "wave", "rank_by", "limit"},
     "team_evidence": {"team_id"},
-    "coach_basis": {"team_id"},
+    "coach_basis": {"team_id", "goal"},
     "rank_teams": {"basis", "limit"},
     "financial_receipt": {"measure"},
     "financial_scenario": set(),
@@ -74,7 +74,8 @@ def conversation_for(state, binding):
                     store["superseded"] = store["superseded"][-4:]
         threads[binding] = {"binding": binding, "messages": [], "turns": [],
                             "pending": None, "pending_offer": None,
-                            "failed": None, "goal": None, "task": None}
+                            "failed": None, "goal": None, "task": None,
+                            "active_task": None}
     return threads[binding]
 
 
@@ -118,7 +119,8 @@ def capture_deck_manifest(state):
             spec = pinned.get("spec") or {}
             slides.append({"kind": pinned.get("kind"),
                            "spec": {key: spec[key] for key in
-                                    ("chart_type", "x", "y", "color") if key in spec},
+                                    ("chart_type", "x", "y", "color", "goal",
+                                     "action_indices") if key in spec},
                            "operation": operation,
                            "arguments": retained_arguments})
         if slides:
@@ -137,7 +139,7 @@ def clear_conversation(state):
 
 def clear_thread(conversation):
     conversation.update(messages=[], turns=[], pending=None, pending_offer=None,
-                        failed=None, goal=None, task=None)
+                        failed=None, goal=None, task=None, active_task=None)
     conversation.pop("workbench", None)
 
 
@@ -186,6 +188,32 @@ def remember_failure(conversation, prepared, issue_codes=()):
         "default_goal": prepared.get("default_goal", False),
         "issue_codes": tuple(issue_codes),
     }
+
+
+def remember_analyst_task(conversation, *, question, answer, results,
+                          intent="explain", goal=None):
+    """Keep bounded result selectors for follow-ups, never generated facts."""
+    references = []
+    seen = set()
+    for result in reversed(results):
+        selector = (result.get("operation"),
+                    json.dumps(result.get("arguments") or {}, sort_keys=True, default=str))
+        if selector in seen:
+            continue
+        seen.add(selector)
+        references.append({"operation": selector[0],
+                           "arguments": dict(result.get("arguments") or {}),
+                           "result_id": result.get("result_id")})
+        if len(references) >= 3:
+            break
+    conversation["active_task"] = {
+        "question": str(question)[:750], "intent": str(intent)[:40],
+        "goal": str(goal)[:120] if goal else None,
+        "result_references": list(reversed(references)),
+        "last_displayed_claim_not_evidence": str(answer)[:1200],
+    }
+    conversation["goal"] = goal
+    conversation["task"] = intent
 
 
 def recent_context(conversation, prepared):

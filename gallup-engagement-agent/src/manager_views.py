@@ -12,10 +12,10 @@ from src.tools.dashboard import kpi_tiles, latest_responses
 from src.tools.insights import MIN_TEAM_SIZE, ITEM_LABELS, team_scorecard
 from src.tools.longitudinal import INDEX, prepare, item_change, item_change_chart, survey_waves
 from src.tools.manager_coach import coach_brief
-from src.tools.manager_basis import manager_coaching_brief, manager_q12_scores
+from src.tools.manager_basis import manager_coaching_brief, manager_q12_scores, team_goal_brief
 from src.tools.prediction import forecast_engagement, forecast_chart, explain_forecast
 from src.tools.visualization import HIGH_COLOR, MUTED_COLOR, build_overview, score_gauge_chart
-from src.tools.waves import latest_wave, wave_label
+from src.tools.waves import latest_wave, model_wave, wave_label
 from src.ui import page_header, require_data
 
 
@@ -231,7 +231,8 @@ def act(df):
         if selected is None:
             st.info("Select one of your teams in the sidebar to generate a coaching note.")
         else:
-            brief = manager_coaching_brief(df, selected, analysis=analysis)
+            brief = team_goal_brief(df, selected, analysis=analysis,
+                                   manager_scope=True)
             key = (st.session_state.get("scope_signature"), selected)
             notes = st.session_state.setdefault("coach_notes", {})
             note = notes.get(key)
@@ -407,23 +408,150 @@ def predictions(df):
                    "The table controls do not change the charts or Interpretation above.")
 
 
-def trust():
-    summary = st.session_state.get("health_report", {}).get("summary", {})
-    st.subheader("Data quality in your selected scope", anchor=False)
-    for name, column in zip(("checks_run", "pass", "warn", "fail"), st.columns(4)):
-        column.metric({"checks_run": "Checks run", "pass": "Passed", "warn": "Warnings", "fail": "Errors"}[name],
-                      summary.get(name, "Unavailable"), border=True)
-    st.markdown("""- **Checks run:** Automated data-quality checks applied to this upload and selected scope.
-- **Passed:** Checks that met their criteria.
-- **Warnings:** Findings to review; they do not automatically block analysis.
-- **Errors:** Failed checks that may block the affected analysis or outcome.""")
-    st.write("Survey summaries describe respondents in your selected teams. Outcome models use the newest survey with observed outcomes; forecasts require sufficient survey history and existing validation checks.")
-    st.write(f"Detailed reporting requires at least {MIN_TEAM_SIZE} respondents. Individual responses, employee risk scores, and raw exports are not available in this view.")
-    st.write("Associations do not establish cause and effect. Survey nonresponse, small samples, and changes in team membership can affect interpretation. Use the results to guide team conversations.")
+_MANAGER_TRUST_CHECKS = {
+    "INT_PARTIAL_RESPONSE": ("survey", "Some Q12 answers are missing.", "Are missing Q12 answers affecting a question you want to discuss?"),
+    "NR_DATA": ("survey", "Nonresponse bias could not be checked because the file holds only completed surveys.", "Were nonrespondents captured for this survey?"),
+    "NR_OVERALL": ("survey", "The scoped response-rate check warned about participation.", "Could participation affect how representative these answers are?"),
+    "RS_STRAIGHTLINE": ("survey", "The response-style check flagged repeated identical answers.", "Could repeated identical answers affect the Q12 summary?"),
+    "RS_EXTREME": ("survey", "The response-style check flagged unusually frequent extreme answers.", "Could extreme answers affect the Q12 summary?"),
+    "RS_CEILING": ("survey", "The response-style check flagged a concentration of top scores.", "Does a concentration of top scores limit what this question can show?"),
+    "RS_ACQUIESCENCE": ("survey", "The response-style check flagged a tendency to agree.", "Could a tendency to agree affect the Q12 summary?"),
+    "SV_STAYER_SHARE": ("change", "The scoped membership check flagged a change in who answered.", "Did a change in who answered affect the wave comparison?"),
+}
+_MANAGER_TRUST_DETAIL_CODES = frozenset(_MANAGER_TRUST_CHECKS) - {"SV_STAYER_SHARE"}
+_MANAGER_TRUST_BLOCKED = (
+    "Detailed results are unavailable for the selected scope because data validation or "
+    "the reporting minimum is not met. Select another authorized scope or use a later "
+    "upload with reportable team-and-wave results.")
+
+
+def manager_trust_summary(df, health_report, analysis=None):
+    """Describe only availability already used by Manager pages and Coach."""
+    report = health_report or {}
+    health = report.get("summary", {})
+    warnings = {str(check.get("code")) for check in report.get("checks", [])
+                if check.get("status") == "WARN"}
+    latest = latest_wave(df)
+    survey_wave = wave_label(latest)
+    check_wave = health.get("base_wave")
+    teams = sorted(df["team_id"].dropna().astype(str).unique())
+    survey_items = [manager_q12_scores(df.loc[df["team_id"].astype(str).eq(team)])
+                    for team in teams]
+    tiles = {tile["label"] for tile in kpi_tiles(df)}
+    survey_ready = bool(survey_items) and all(not items.empty for items in survey_items)
+    item_gap = survey_ready and any(len(items) < len(Q12_ITEMS) for items in survey_items)
+    survey_cautions = [code for code in warnings
+                       if _MANAGER_TRUST_CHECKS.get(code, (None,))[0] == "survey"
+                       and (check_wave is None or wave_label(check_wave) == survey_wave)]
+    if not survey_ready or not {"Average Q12 score", "Employees engaged"}.issubset(tiles):
+        survey = ("Unavailable", f"{survey_wave}: current survey measures are not reportable.")
+    elif item_gap:
+        survey = ("Use with care", f"{survey_wave}: some Q12 questions lack five answers in an authorized team.")
+    elif survey_cautions:
+        first = sorted(survey_cautions)[0]
+        survey = ("Use with care", f"{survey_wave}: {_MANAGER_TRUST_CHECKS[first][1]}")
+    else:
+        survey = ("Available", f"{survey_wave}: current survey summaries are reportable.")
+
+    waves = survey_waves(df)
+    if len(waves) < 2:
+        change = ("Unavailable", "At least two survey waves are needed for a change comparison.")
+    else:
+        views = [item_change(df, same_employees=same) for same in (False, True)]
+        ready = [not view["table"].empty and bool(view["table"]["n"].ge(MIN_TEAM_SIZE).all())
+                 for view in views]
+        period = f"{wave_label(waves[-2])} to {wave_label(waves[-1])}"
+        if not any(ready):
+            change = ("Unavailable", f"{period}: neither comparison has enough reportable answers.")
+        elif not all(ready):
+            change = ("Use with care", f"{period}: only one of the two comparison views is reportable.")
+        elif "SV_STAYER_SHARE" in warnings:
+            change = ("Use with care", f"{period}: {_MANAGER_TRUST_CHECKS['SV_STAYER_SHARE'][1]}")
+        else:
+            change = ("Available", f"{period}: both comparison views are reportable. See Predictions for the results.")
+
+    blocked = set(health.get("blocked_outcomes") or [])
+    briefs = []
+    for team in teams:
+        try:
+            briefs.append(manager_coaching_brief(df, team, analysis))
+        except (ValueError, KeyError, IndexError, TypeError):
+            briefs.append({"outcomes": {}})
+    with_outcomes = [bool(brief.get("outcomes")) for brief in briefs]
+    outcome_wave = wave_label(model_wave(df)) if any(with_outcomes) else None
+    if not any(with_outcomes):
+        outcome = ("Unavailable", "Observed outcome context is not available for coaching in this scope.")
+    elif not all(with_outcomes) or blocked:
+        reason = ("some outcome checks block affected fields" if blocked else
+                  "some authorized teams lack observed outcome context")
+        outcome = ("Use with care", f"Outcome-model {outcome_wave}: {reason}; use only available context in Coach.")
+    else:
+        outcome = ("Available", f"Outcome-model {outcome_wave}: observed outcome context can inform coaching, not prove a cause.")
+
+    forecast = forecast_engagement(df)
+    if forecast["available"]:
+        prediction = ("Available", f"Next-survey estimate after {survey_wave}; review the forecast and interval on Predictions.")
+    else:
+        prediction = ("Unavailable", str(forecast["reason"]))
+    return {"Current survey": survey, "Changes across waves": change,
+            "Outcome context for coaching": outcome, "Next-survey forecast": prediction,
+            "warnings": warnings, "check_wave": check_wave, "survey_wave": latest}
+
+
+def trust(df):
+    report = st.session_state.get("health_report") or {}
+    status = manager_trust_summary(df, report, st.session_state.get("uploaded_analysis"))
+    st.subheader("What you can use", anchor=False)
+    for label in ("Current survey", "Changes across waves", "Outcome context for coaching",
+                  "Next-survey forecast"):
+        state, reason = status[label]
+        st.markdown(f"**{label} · {state}** — {reason}")
+    st.subheader("What to check before discussion", anchor=False)
+    questions = []
+    for code in sorted(status["warnings"]):
+        if code not in _MANAGER_TRUST_CHECKS:
+            continue
+        question = _MANAGER_TRUST_CHECKS[code][2]
+        if (code != "SV_STAYER_SHARE" and status["check_wave"] is not None and
+                wave_label(status["check_wave"]) != wave_label(status["survey_wave"])):
+            question = f"For {wave_label(status['check_wave'])}: {question}"
+        questions.append(question)
+    blocked_outcomes = (report.get("summary") or {}).get("blocked_outcomes") or []
+    if blocked_outcomes:
+        questions.append("Are the observed outcome fields usable before bringing them into a coaching discussion?")
+    if questions:
+        for question in dict.fromkeys(questions):
+            st.write(f"- {question}")
+    else:
+        st.write("No specific scoped data-quality caution applies to the results above.")
+    st.subheader("How to interpret the evidence", anchor=False)
+    st.write("A forecast estimates the next survey; it is not an observed result or a guarantee. "
+             "An association does not show that a suggested action will cause improvement.")
+    with st.expander("Technical details"):
+        summary = report.get("summary") or {}
+        st.write("These checks describe the quality of the selected scope, not how well the team "
+                 "performed. Passed means a specific check found no issue; it does not validate "
+                 "every conclusion. Warnings call for review, while errors can block the affected analysis.")
+        if summary.get("base_wave") is not None:
+            st.caption(f"Most data-quality checks describe {wave_label(summary['base_wave'])}.")
+        for name, column in zip(("checks_run", "pass", "warn", "fail"), st.columns(4)):
+            column.metric({"checks_run": "Checks run", "pass": "Passed",
+                           "warn": "Warnings", "fail": "Errors"}[name],
+                          summary.get(name, "Unavailable"))
+        shown_details = 0
+        for check in report.get("checks", []):
+            if (check.get("status") in {"WARN", "FAIL"} and
+                    check.get("code") in _MANAGER_TRUST_DETAIL_CODES):
+                shown_details += 1
+                meaning = _MANAGER_TRUST_CHECKS[check["code"]][1]
+                st.write(f"**{check['check']} · {check['status']}** — {check['detail']} "
+                         f"Why it matters: {meaning}")
+        if summary.get("warn", 0) + summary.get("fail", 0) > shown_details:
+            st.caption("Some check details are omitted because they could describe small subgroups. "
+                       "The counts above include those checks.")
 
 
 def tools(df):
-    from src.tools.action_tools import resources_for, links_markdown, DISCLAIMER
     from src.ask_ai_workspace import render_board_deck, render_chat
     from src.tools.agent_dialogue import conversation_binding, conversation_for
     from src.tools.analyst_catalog import AnalystContext, EvidenceUnavailable
@@ -442,15 +570,6 @@ def tools(df):
         st.info(
             "Select one of your authorized teams in the sidebar to use Ask AI "
             "and build its Board deck.")
-        resource_tab = st.tabs(["Resources"])[0]
-        with resource_tab:
-            items = list(dict.fromkeys(
-                teams["focus_item"])) if not teams.empty else []
-            for item in items or [None]:
-                if item:
-                    st.markdown(f"**{ITEM_LABELS.get(item, item)}**")
-                st.markdown(links_markdown(resources_for(item)))
-            st.caption(DISCLAIMER)
         return
 
     assumptions = (
@@ -489,8 +608,7 @@ def tools(df):
         # authorized Tools page usable and allow a later rerun to retry.
         st.info("The default Board deck is temporarily unavailable. You can try again later.")
 
-    chat_tab, deck_tab, resource_tab = st.tabs(
-        ["Ask AI", "Board deck", "Resources"])
+    chat_tab, deck_tab = st.tabs(["Ask AI", "Board deck"])
     with chat_tab:
         st.caption(
             f"Discussing Team {active_team}. Answers and artifacts use only "
@@ -513,29 +631,25 @@ def tools(df):
     with deck_tab:
         render_board_deck(
             ctx, dialogue,
-            file_name=f"team_{active_team}_engagement_deck.pdf")
-    with resource_tab:
-        st.subheader("Team action resources", anchor=False)
-        items = list(dict.fromkeys(
-            teams["focus_item"])) if not teams.empty else []
-        for item in items or [None]:
-            if item:
-                st.markdown(f"**{ITEM_LABELS.get(item, item)}**")
-            st.markdown(links_markdown(resources_for(item)))
-        st.caption(DISCLAIMER)
+            file_name=f"team_{active_team}_engagement_deck.pptx")
 
 
 def render(entry):
     if not st.session_state.get("authenticated") or st.session_state.get("role") != MANAGER:
         st.stop()
     page_header(entry["title"], entry["icon"], "")
-    df, validation = require_data()
-    if not validation["is_valid"] or not reporting_allowed(df):
+    df, validation = require_data(stop_when_blocked=entry["title"] != "Trust")
+    health = st.session_state.get("health_report") or {}
+    health_blocked = "all" in (health.get("summary") or {}).get("blocked_outcomes", [])
+    if health_blocked or not validation["is_valid"] or not reporting_allowed(df):
+        if entry["title"] == "Trust":
+            st.info(_MANAGER_TRUST_BLOCKED)
+            return
         st.info(f"Detailed results are unavailable: each selected team and survey must meet the existing minimum of {MIN_TEAM_SIZE} respondents and data validation requirements.")
         return
     try:
         if entry["title"] == "Trust":
-            trust()
+            trust(df)
         else:
             {"Overview": overview, "Act": act, "Predictions": predictions, "Tools": tools}[entry["title"]](df)
     except (ValueError, KeyError):

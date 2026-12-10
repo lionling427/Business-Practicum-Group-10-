@@ -177,7 +177,7 @@ with st.container(border=True):
 
     st.download_button(
         "Download an example person-month file (CSV)",
-        data=demo_person_month(employees=300, months=12).to_csv(index=False).encode(),
+        data=lambda: demo_person_month(employees=300, months=12).to_csv(index=False).encode(),
         file_name="example_person_month.csv",
         mime="text/csv",
         icon=":material/download:",

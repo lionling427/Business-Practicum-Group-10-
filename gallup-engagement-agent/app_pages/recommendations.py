@@ -243,14 +243,14 @@ with st.container(border=True):
     with st.container(horizontal=True):
         st.download_button(
             "Download all team plans (CSV)",
-            data=plans.to_csv(index=False).encode(),
+            data=lambda: plans.to_csv(index=False).encode(),
             file_name="team_productivity_plans.csv",
             mime="text/csv",
             icon=":material/download:",
         )
         st.download_button(
             "Download action plans (CSV)",
-            data=action_plan_rows(plans).to_csv(index=False).encode(),
+            data=lambda: action_plan_rows(plans).to_csv(index=False).encode(),
             file_name="team_action_plans.csv",
             mime="text/csv",
             icon=":material/assignment:",
@@ -333,7 +333,7 @@ with st.container(border=True):
             )
             st.download_button(
                 f"Download Team {selected}'s action plan (CSV)",
-                data=team_actions.to_csv(index=False).encode(),
+                data=lambda: team_actions.to_csv(index=False).encode(),
                 file_name=f"action_plan_team_{selected}.csv",
                 mime="text/csv",
                 icon=":material/download:",

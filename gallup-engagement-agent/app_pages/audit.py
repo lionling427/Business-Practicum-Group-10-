@@ -194,7 +194,7 @@ with st.container(border=True):
     with st.container(horizontal=True):
         st.download_button(
             "Download audit report (PDF)",
-            data=markdown_pdf("Statistical audit", audit_markdown(audit, sign_off)),
+            data=lambda: markdown_pdf("Statistical audit", audit_markdown(audit, sign_off)),
             file_name="engagai_statistical_audit.pdf",
             mime="application/pdf",
             icon=":material/picture_as_pdf:",
@@ -202,7 +202,7 @@ with st.container(border=True):
         )
         st.download_button(
             "Download audit pack (JSON)",
-            data=json.dumps(record, indent=2, default=str).encode(),
+            data=lambda: json.dumps(record, indent=2, default=str).encode(),
             file_name="statistical_audit_pack.json",
             mime="application/json",
             icon=":material/download:",

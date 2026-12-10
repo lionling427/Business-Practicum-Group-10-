@@ -77,7 +77,7 @@ with st.expander("How sure are we", icon=":material/verified:", expanded=True):
 
 st.download_button(
     "Download the brief (Markdown)",
-    data=brief_markdown(brief).encode(),
+    data=lambda: brief_markdown(brief).encode(),
     file_name="ceo_engagement_brief.md",
     mime="text/markdown",
     icon=":material/download:",

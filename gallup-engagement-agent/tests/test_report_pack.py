@@ -91,6 +91,9 @@ def test_default_deck_financial_chart_uses_current_scenario_result(data, analysi
     money_slide = next(s for s in slides if s["title"] == "What it is worth")
     assert money_slide["result_id"] == result["result_id"]
     assert bool(money_slide["chart"]) == bool(result["rows"])
+    if result["rows"]:
+        deck = Presentation(io.BytesIO(to_pptx(slides, Branding())))
+        assert any(shape.has_chart for shape in deck.slides[1].shapes)
 
 
 def test_sections_can_be_left_out(data, analysis):

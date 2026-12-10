@@ -21,7 +21,7 @@ from src.ui import OUTCOME_LEVEL, analysis_runner, page_header, require_data, tr
 page_header(
     "Report pack",
     ":material/slideshow:",
-    "A branded slide deck and PDF for leaders to take away, built only from the app's "
+    "An editable PowerPoint deck for leaders to take away, built only from the app's "
     "verified results.",
 )
 
@@ -99,8 +99,8 @@ for row in range(0, len(previews), 3):
 file_name = "".join(ch if ch.isalnum() else "_" for ch in branding.company).strip("_").lower()
 
 with st.container(horizontal=True):
-    # Every report downloads as PDF (to_pptx is kept in src/tools/report_pack.py).
-    st.download_button("Download board deck (PDF)", data=to_pdf(slides, branding),
-                       file_name=f"{file_name}_engagement_report.pdf", mime="application/pdf",
+    st.download_button("Download board deck (PowerPoint)", data=lambda: to_pptx(slides, branding),
+                       file_name=f"{file_name}_engagement_report.pptx",
+                       mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
                        icon=":material/picture_as_pdf:", type="primary",
                        help="The slides as a PDF, ready to email or present.")

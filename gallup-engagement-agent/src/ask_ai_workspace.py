@@ -6,7 +6,7 @@ from src.tools.agent_dialogue import clear_thread
 from src.tools.analyst_artifacts import (
     ArtifactError,
     edit_deck,
-    preview_and_pdf,
+    deck_pptx, deck_previews,
     render_chart,
     workspace,
 )
@@ -54,7 +54,16 @@ def show_artifacts(message, dialogue, ctx):
     book = workspace(dialogue)
     for artifact_id in message.get("artifact_ids", []):
         artifact = book["artifacts"].get(artifact_id)
-        if artifact is None or artifact["result_id"] not in book["results"]:
+        if artifact is None:
+            continue
+        version_id = (message.get("artifact_versions") or {}).get(artifact_id)
+        pinned = artifact.get("versions", {}).get(version_id) if version_id else None
+        if version_id and pinned is None:
+            st.caption("This artifact version is no longer available; retrieve current evidence.")
+            continue
+        if pinned:
+            artifact = {**artifact, **pinned}
+        if artifact["result_id"] not in book["results"]:
             continue
         result = book["results"][artifact["result_id"]]
         if not revalidate_result(ctx, result):
@@ -64,7 +73,22 @@ def show_artifacts(message, dialogue, ctx):
             continue
         st.markdown(f"**{artifact['spec']['title']}**")
         if artifact["kind"] == "finding":
-            st.write(result["values"] or result["rows"][:3])
+            value = (result.get("values") or {}).get("value")
+            st.write(f"{result['measure']}: {value:g} {result['unit']}" if
+                     isinstance(value, (int, float)) else
+                     f"{result['measure']} from {result['source']} is available for review.")
+        elif artifact["kind"] == "plan":
+            spec = artifact["spec"]
+            evidence = spec["evidence"]
+            st.caption(spec["label"])
+            st.write(f"Goal: {spec['goal']}")
+            st.write(f"Focus: {spec['focus']['label']} ({spec['focus']['item']})")
+            st.caption(f"Team {evidence['team'] or result['arguments'].get('team_id')} · "
+                       f"wave {evidence['wave']} · {evidence['respondents']} reportable responses · "
+                       f"{evidence['focus_basis']}")
+            for practice in spec["practices"]:
+                st.write(f"• {practice}")
+            st.caption(f"{spec['provenance']}. {spec['limitations']}")
         elif artifact["kind"] == "table":
             import pandas as pd
             st.dataframe(
@@ -133,11 +157,13 @@ def render_chat(ctx, dialogue, *, welcome, examples, input_placeholder,
         "result_ids": list(dict.fromkeys(
             result["result_id"] for result in reply["results"])),
         "artifact_ids": list(dict.fromkeys(reply["artifacts"])),
+        "artifact_versions": {ident: workspace(dialogue)["artifacts"][ident]["version_id"]
+                              for ident in reply["artifacts"]},
     })
     st.rerun()
 
 
-def render_board_deck(ctx, dialogue, *, file_name="engagai_board_deck.pdf"):
+def render_board_deck(ctx, dialogue, *, file_name="engagai_board_deck.pptx"):
     """Preview and export only the active deck's current authorized slides."""
     book = workspace(dialogue)
     deck = book["decks"].get(book["active_deck"])
@@ -145,6 +171,10 @@ def render_board_deck(ctx, dialogue, *, file_name="engagai_board_deck.pdf"):
         st.info("Ask AI to create a deck or add a current chart first.")
         return
     st.write(f"**{deck['name']}** · {len(deck['slides'])} content slides")
+    for slide in deck["slides"]:
+        artifact = book["artifacts"].get(slide["artifact_id"])
+        if artifact and artifact["kind"] == "plan":
+            st.caption(f"{slide['title']} — Draft — requires user confirmation")
     if deck.get("audience") or deck.get("purpose"):
         st.caption(" · ".join(
             value for value in (deck.get("audience"), deck.get("purpose"))
@@ -155,14 +185,16 @@ def render_board_deck(ctx, dialogue, *, file_name="engagai_board_deck.pdf"):
                    "or enough survey waves are not available: " +
                    ", ".join(item["slide"] for item in omitted) + ".")
     try:
-        previews, pdf = preview_and_pdf(dialogue, ctx=ctx)
+        previews = deck_previews(dialogue, ctx=ctx)
         for row in range(0, len(previews), 3):
             for image, column in zip(
                     previews[row:row + 3], st.columns(3)):
                 column.image(image, width="stretch")
         st.download_button(
-            "Download board deck (PDF)", pdf, file_name=file_name,
-            mime="application/pdf", icon=":material/picture_as_pdf:",
+            "Download board deck (PowerPoint)", lambda: deck_pptx(dialogue, ctx=ctx),
+            file_name=file_name,
+            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            icon=":material/slideshow:",
             type="primary")
     except ArtifactError:
         st.warning("A deck slide is unavailable or no longer current. Update or remove it before export.")

@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from src.tools.report_pack import Branding, slide_previews, to_pdf
+from src.tools.report_pack import Branding, slide_previews, to_pdf, to_pptx
 from src.tools.analyst_catalog import EvidenceUnavailable, execute, revalidate_result
 
 
@@ -73,12 +73,40 @@ def _forecast_frame(result, spec):
 
 
 def create_artifact(thread, *, kind, result_id, title="", chart_type="bar",
-                    x=None, y=None, color=None):
+                    x=None, y=None, color=None, goal=None, action_indices=None):
     result = _result(thread, result_id)
-    rows = _rows(result)
-    if kind not in {"finding", "table", "chart"}:
-        raise ArtifactError("Choose a finding, table or chart.")
+    if result.get("availability") not in {"available", "partial"}:
+        raise ArtifactError("This result has no reportable values for an artifact.")
+    if kind not in {"finding", "table", "chart", "plan"}:
+        raise ArtifactError("Choose a finding, table, chart or plan draft.")
+    rows = _rows(result) if kind != "plan" else []
     spec = {"title": str(title or result["measure"])[:100]}
+    if kind == "plan":
+        if result["operation"] != "coach_basis":
+            raise ArtifactError("A plan draft needs the current authorized Coach basis.")
+        basis = result["values"]
+        selected_goal = str(goal or basis["goal"]).strip()[:120]
+        if selected_goal != basis["goal"]:
+            raise ArtifactError("Retrieve the Coach basis for the requested goal first.")
+        actions = basis["actions"]
+        indices = list(range(1, min(3, len(actions)) + 1)) if action_indices is None else action_indices
+        if (not isinstance(indices, list) or not indices or len(indices) > 3 or
+                any(type(index) is not int or index < 1 or index > len(actions)
+                    for index in indices) or len(set(indices)) != len(indices)):
+            raise ArtifactError("Choose up to three distinct curated practices for this plan.")
+        spec.update(label="Draft — requires user confirmation", goal=selected_goal,
+                    focus=dict(basis["focus"]),
+                    practices=[actions[index - 1] for index in indices],
+                    action_indices=list(indices),
+                    evidence={"team": result.get("selected_team"),
+                              "wave": basis.get("focus_survey_wave") or result["wave"],
+                              "respondents": basis.get("focus_respondents"),
+                              "focus_basis": basis.get("focus_basis"),
+                              "outcomes_wave": basis.get("outcomes_wave"),
+                              "outcomes_state": basis.get("outcomes_state"),
+                              "risk_state": basis.get("risk_state")},
+                    provenance=basis["practice_provenance"],
+                    limitations=basis["planning_limit"])
     if kind == "chart":
         if chart_type not in CHARTS or not x or not y:
             raise ArtifactError("Choose a bar, line or point chart and its axes.")
@@ -106,33 +134,57 @@ def create_artifact(thread, *, kind, result_id, title="", chart_type="bar",
 
 
 def revise_artifact(thread, artifact_id, *, title=None, chart_type=None, x=None, y=None,
-                    color=None):
+                    color=None, result_id=None, goal=None, action_indices=None):
     book = workspace(thread)["artifacts"]
     artifact = book.get(artifact_id)
     if not artifact:
         raise ArtifactError("That artifact is not in this conversation.")
-    spec = dict(artifact["spec"])
+    chosen_result_id = result_id or artifact["result_id"]
+    result = _result(thread, chosen_result_id)
+    if result.get("availability") not in {"available", "partial"}:
+        raise ArtifactError("The revised artifact needs a reportable current result.")
+    spec = deepcopy(artifact["spec"])
     if title is not None:
         spec["title"] = str(title)[:100]
+    if artifact["kind"] == "plan":
+        if any(value is not None for value in (chart_type, x, y, color)):
+            raise ArtifactError("A plan draft has no chart axes; revise its goal or practices.")
+        temporary = {"workbench": {"results": {chosen_result_id: result},
+                                   "artifacts": {}, "decks": {}, "active_deck": None}}
+        updated = create_artifact(
+            temporary, kind="plan", result_id=chosen_result_id,
+            title=spec["title"], goal=goal or result["values"]["goal"],
+            action_indices=action_indices if action_indices is not None
+            else spec.get("action_indices"))
+        spec = updated["spec"]
     if chart_type is not None or x is not None or y is not None or color is not None:
         if artifact["kind"] != "chart":
             raise ArtifactError("Only charts have a chart type and axes.")
         spec.update({k: v for k, v in {"chart_type": chart_type, "x": x, "y": y,
                                       "color": color}.items() if v is not None})
-        result = _result(thread, artifact["result_id"])
         frame = pd.DataFrame(_rows(result))
         if (spec["chart_type"] not in CHARTS or spec["x"] not in frame or
                 spec["y"] not in frame or not pd.api.types.is_numeric_dtype(frame[spec["y"]]) or
                 (spec.get("color") is not None and spec["color"] not in frame)):
             raise ArtifactError("Those axes or chart type are not supported by this result.")
         _forecast_frame(result, spec)
+    elif artifact["kind"] == "chart" and result_id is not None:
+        frame = pd.DataFrame(_rows(result))
+        if (spec["x"] not in frame or spec["y"] not in frame or
+                not pd.api.types.is_numeric_dtype(frame[spec["y"]]) or
+                (spec.get("color") is not None and spec["color"] not in frame)):
+            raise ArtifactError("The new result does not support this chart's axes; choose available fields.")
+        _forecast_frame(result, spec)
+    elif artifact["kind"] in {"finding", "table"}:
+        _rows(result)
     version = len(artifact["versions"]) + 1
-    version_id = hashlib.sha256(json.dumps([artifact_id, version, spec],
+    version_id = hashlib.sha256(json.dumps([artifact_id, version, chosen_result_id, spec],
                                             sort_keys=True).encode()).hexdigest()[:16]
     artifact["versions"][version_id] = {"kind": artifact["kind"],
-                                         "result_id": artifact["result_id"],
+                                         "result_id": chosen_result_id,
                                          "spec": deepcopy(spec), "version": version}
     artifact["version_id"] = version_id
+    artifact["result_id"] = chosen_result_id
     artifact["spec"] = spec
     return artifact
 
@@ -227,6 +279,42 @@ def _chart_png(thread, artifact):
     return out.getvalue()
 
 
+def _editable_chart_data(result, spec):
+    """Use only the pinned, verified chart fields in an editable PowerPoint chart."""
+    frame = pd.DataFrame(_rows(result))
+    forecast = _forecast_frame(result, spec)
+    if forecast is not None:
+        categories = forecast["wave"].astype(str).tolist()
+        observed = forecast["mean"].where(~forecast["is_forecast"].astype(bool))
+        predicted = forecast["mean"].where(forecast["is_forecast"].astype(bool))
+        target = forecast.loc[forecast["is_forecast"].astype(bool)].iloc[0]
+        interval = (f"Predicted {target['wave']} interval: {target['low']:.2f} to "
+                    f"{target['high']:.2f}" if pd.notna(target["low"]) else
+                    f"Predicted {target['wave']}; interval unavailable")
+        return {"type": "line", "categories": categories,
+                "series": [{"name": "Observed surveys",
+                            "values": [float(v) if pd.notna(v) else None for v in observed]},
+                           {"name": "Predicted next survey",
+                            "values": [float(v) if pd.notna(v) else None for v in predicted]}],
+                "forecast": True, "interval_label": interval}
+    x, y = spec["x"], spec["y"]
+    categories = list(dict.fromkeys(frame[x].astype(str)))
+    if spec.get("color"):
+        series = []
+        for label, group in frame.groupby(spec["color"], dropna=False, sort=False):
+            values = group.set_index(group[x].astype(str))[y]
+            if not values.index.is_unique:
+                raise ArtifactError("An editable chart needs one value per category and group.")
+            series.append({"name": str(label),
+                           "values": [float(values[c]) if c in values else None
+                                      for c in categories]})
+    else:
+        if len(categories) != len(frame):
+            raise ArtifactError("An editable chart needs one value per category.")
+        series = [{"name": result["measure"], "values": frame[y].astype(float).tolist()}]
+    return {"type": spec["chart_type"], "categories": categories, "series": series}
+
+
 def edit_deck(thread, *, action, name=None, artifact_id=None, index=None, title=None,
               deck_id=None, audience=None, purpose=None):
     book = workspace(thread)
@@ -315,10 +403,26 @@ def deck_slides(thread, *, ctx=None):
         base = {"kind": "content", "title": slide["title"],
                 "lead": f"{result['source']} · {result['measure']} · {result['wave'] or 'current survey'}",
                 "bullets": [result["rule"], result["caveat"]]}
-        if pinned["kind"] == "table":
+        if pinned["kind"] == "plan":
+            spec = pinned["spec"]
+            evidence = spec["evidence"]
+            focus = spec["focus"]
+            base["lead"] = spec["label"]
+            base["bullets"] = [
+                f"Goal: {spec['goal']}. Team: {evidence['team'] or result['arguments'].get('team_id')}. "
+                f"Survey wave: {evidence['wave']}; reportable responses: {evidence['respondents']}.",
+                f"Evidence: {evidence['focus_basis']}; focus {focus['label']} ({focus['item']}).",
+                f"Practice basis: {spec['provenance']}.",
+                *[f"Suggested practice: {practice}" for practice in spec["practices"]],
+                f"Limits: {spec['limitations']} Outcomes: {evidence['outcomes_state']} "
+                f"(wave {evidence['outcomes_wave'] or 'unavailable'}); "
+                f"modeled risk: {evidence['risk_state']}.",
+            ]
+        elif pinned["kind"] == "table":
             base.update(kind="table", table=pd.DataFrame(_rows(result)).iloc[:8, :5])
         elif pinned["kind"] == "chart":
             base["chart"] = _chart_png(thread, pinned)
+            base["chart_data"] = _editable_chart_data(result, pinned["spec"])
         else:
             values = result.get("values") or {}
             focus = values.get("focus") if isinstance(values, dict) else None
@@ -337,13 +441,33 @@ def deck_slides(thread, *, ctx=None):
 
 
 def preview_and_pdf(thread, name="Your organization", *, ctx=None):
+    slides = _export_slides(thread, ctx)
+    branding = Branding(company=name)
+    return slide_previews(slides, branding, dpi=50), to_pdf(slides, branding)
+
+
+def _export_slides(thread, ctx):
     if ctx is None:
         raise ArtifactError("Current authorization is required before preview or export.")
     slides = deck_slides(thread, ctx=ctx)
     if len(slides) < 2:
         raise ArtifactError("Add a table or chart before exporting the custom deck.")
-    branding = Branding(company=name)
-    return slide_previews(slides, branding, dpi=50), to_pdf(slides, branding)
+    return slides
+
+
+def deck_previews(thread, name="Your organization", *, ctx=None):
+    """Validate and draw the on-page preview without generating a PDF."""
+    return slide_previews(_export_slides(thread, ctx), Branding(company=name), dpi=50)
+
+
+def deck_pdf(thread, name="Your organization", *, ctx=None):
+    """Revalidate and generate the PDF only after the download is clicked."""
+    return to_pdf(_export_slides(thread, ctx), Branding(company=name))
+
+
+def deck_pptx(thread, name="Your organization", *, ctx=None):
+    """Revalidate and generate editable slides only after a download click."""
+    return to_pptx(_export_slides(thread, ctx), Branding(company=name))
 
 
 def refresh_manifest(thread, ctx, manifest):
@@ -364,7 +488,8 @@ def refresh_manifest(thread, ctx, manifest):
             artifact = create_artifact(
                 temporary, kind=slide["kind"], result_id=result["result_id"],
                 title=spec.get("title", ""), chart_type=spec.get("chart_type", "bar"),
-                x=spec.get("x"), y=spec.get("y"), color=spec.get("color"))
+                x=spec.get("x"), y=spec.get("y"), color=spec.get("color"),
+                goal=spec.get("goal"), action_indices=spec.get("action_indices"))
             edit_deck(temporary, action="add", artifact_id=artifact["artifact_id"],
                       title=slide.get("title"))
         except (EvidenceUnavailable, KeyError, TypeError, ValueError) as exc:

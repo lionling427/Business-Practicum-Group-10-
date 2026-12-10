@@ -207,7 +207,7 @@ with st.container(border=True):
         table = pd.DataFrame(saved)
         st.dataframe(table, hide_index=True, width="stretch")
         with st.container(horizontal=True):
-            st.download_button("Download comparison (CSV)", data=table.to_csv(index=False).encode(),
+            st.download_button("Download comparison (CSV)", data=lambda: table.to_csv(index=False).encode(),
                                file_name="engagement_scenarios.csv", mime="text/csv",
                                icon=":material/download:")
             if st.button("Clear", icon=":material/delete:"):

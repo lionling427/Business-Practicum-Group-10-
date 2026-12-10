@@ -4,7 +4,7 @@ Every number comes from results the app already verified (CEO brief, Action
 story, factor values, audit). No AI writes it. One content model, two renderers:
 
   build_pack(df, analysis, ...)  -> list of slides (plain dicts)
-  to_pptx(slides, branding)      -> .pptx bytes (editable text and tables)
+  to_pptx(slides, branding)      -> .pptx bytes (editable text, tables and charts)
   to_pdf(slides, branding)       -> .pdf bytes (same layout, one slide per page)
 
 Slides: title · bottom line · what drives results · what it is worth · what is
@@ -84,9 +84,16 @@ def build_pack(df: pd.DataFrame, analysis: dict | None, assumptions: Assumptions
                        "bullets": brief["what_matters"]})
     if "What it is worth" in wanted and brief["money"]:
         chart = factor_chart_png(factors, a.currency) if not factors.empty else None
+        chart_rows = factors.loc[factors["yearly_value"] > 0].head(6) if not factors.empty else factors
+        chart_data = ({"type": "bar_horizontal",
+                       "categories": chart_rows["label"].astype(str).tolist(),
+                       "series": [{"name": "Modeled yearly value",
+                                   "values": chart_rows["yearly_value"].astype(float).tolist()}]}
+                      if not chart_rows.empty else None)
         slides.append({"kind": "content", "title": "What it is worth",
                        "lead": story["chapters"]["money"]["lead"],
                        "bullets": brief["money"], "chart": chart,
+                       "chart_data": chart_data,
                        "result_id": financial_result["result_id"] if financial_result else None})
     if "What is likely to happen" in wanted and story["chapters"]["predict"]["available"]:
         chapter = story["chapters"]["predict"]
@@ -165,7 +172,9 @@ def _col_widths(table: pd.DataFrame) -> list[float]:
 
 def to_pptx(slides: list[dict], branding: Branding) -> bytes:
     from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
     from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Inches, Pt
 
@@ -247,7 +256,7 @@ def to_pptx(slides: list[dict], branding: Branding) -> bytes:
                         run.font.size, run.font.name = Pt(11), FONT
             top += 0.4 * (len(table) + 1) + 0.3
 
-        bullet_width = 6.6 if s.get("chart") else 12.1
+        bullet_width = 6.6 if s.get("chart") or s.get("chart_data") else 12.1
         if s.get("bullets"):
             frame = text(slide, 0.6, top, bullet_width, 7.0 - top, "", 14)
             for i, item in enumerate(s["bullets"]):
@@ -256,7 +265,35 @@ def to_pptx(slides: list[dict], branding: Branding) -> bytes:
                 p.space_after = Pt(8)
                 for run in p.runs:
                     run.font.size, run.font.color.rgb, run.font.name = Pt(14), dark, FONT
-        if s.get("chart"):
+        if s.get("chart_data"):
+            spec = s["chart_data"]
+            data = CategoryChartData()
+            data.categories = spec["categories"]
+            for series in spec["series"]:
+                data.add_series(series["name"], series["values"])
+            chart_type = {
+                "bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
+                "bar_horizontal": XL_CHART_TYPE.BAR_CLUSTERED,
+                "line": XL_CHART_TYPE.LINE_MARKERS,
+                "point": XL_CHART_TYPE.LINE_MARKERS,
+            }[spec["type"]]
+            chart = slide.shapes.add_chart(
+                chart_type, Inches(7.4), Inches(top), Inches(5.4),
+                Inches(min(3.5, max(1.4, 6.65 - top))), data).chart
+            chart.has_legend = len(spec["series"]) > 1
+            if chart.has_legend:
+                chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+            for index, series in enumerate(chart.series):
+                series.format.fill.solid()
+                series.format.fill.fore_color.rgb = (
+                    RGBColor(0x8C, 0x2A, 0x3A) if spec.get("forecast") and index == 1
+                    else accent)
+                if spec["type"] == "point":
+                    series.format.line.fill.background()
+            if spec.get("interval_label"):
+                text(slide, 7.4, min(6.72, top + 3.55), 5.4, 0.25,
+                     spec["interval_label"], 9, grey)
+        elif s.get("chart"):
             slide.shapes.add_picture(io.BytesIO(s["chart"]), Inches(7.4), Inches(top),
                                      width=Inches(5.4))
 

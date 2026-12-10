@@ -134,18 +134,18 @@ Let an HR/executive user ask a plain-language question about already calculated 
 
 1. Open Ask AI, show example prompts and explain the upload/development-data caption; submit one question and open **Based on** (TL-01–02).
 2. Explain the generated-mode caption versus a provider/verification failure. Do not claim an LLM calculated statistics.
-3. Open Board deck; set organization, color and slide sections; preview and download the PDF (TL-03–05).
+3. Open Board deck; set organization, color and slide sections; preview and download the editable PowerPoint deck (TL-03–05).
 
 ### C. Business speaking notes
 
 - **Ask AI (TL-01–02):** “The app calculates the facts first. The assistant selects verified sections relevant to the question, asks Azure to explain them, checks numerical and high-risk claims, and shows an evidence expander. If verification or the provider fails, it withholds the answer.” Caveat: language screening cannot prove all qualitative statements; only a verified mode caption indicates accepted generated wording (`app_pages/agent.py:93-106,182-270`; `src/tools/agent_context.py:527-609`).
-- **Board deck (TL-03–05):** “The report draws from the same fixed analysis used by the dashboard. These controls choose branding and which sections to include; the preview and PDF have the same content.” Caveat: it is not an AI-generated deck, and money values depend on user cost assumptions (`app_pages/report_pack.py:39-90`; `src/tools/report_pack.py:64-123`).
+- **Board deck (TL-03–05):** “The report draws from the same fixed analysis used by the dashboard. These controls choose branding and which sections to include; the preview and PowerPoint deck have the same content.” Caveat: it is not an AI-generated deck, and money values depend on user cost assumptions (`app_pages/report_pack.py`; `src/tools/report_pack.py`).
 
 ### D. Technical explanation
 
 Both example pills and typed questions converge on `generate_verified_reply`, which calls `ask_agent`. `route_sections` chooses context identifiers; `fact_sheet`/`focus_context` pull application outputs and restrict named wave comparisons. Azure uses a 30-second per-request timeout; SDK retries are disabled, application retries are bounded at three for eligible provider failures/empty replies. A verification failure allows at most one corrective generation (itself subject to provider retries); second failure withholds the text. `check_numbers` compares answer numbers to evidence with selected rounding/percentage equivalence; `check_high_risk_claims` uses regex screens for causal/guaranteed/profit/individual/source language (`src/agent.py:724-754,999-1143`; `src/tools/agent_context.py:68-100,431-609`). The LLM is an explanatory layer; all dashboard statistics come from normal application functions.
 
-The board deck calls `build_ceo_brief`, `build_action_story`, `factor_value` and traps, optionally adding audit verdict and change analysis. It always has title and About slides, conditionally adds selected available sections, then renders PDF. A `to_pptx` function exists but the current UI exposes only PDF (`src/tools/report_pack.py:64-123,163-266,348-359`; `app_pages/report_pack.py:85-90`).
+The board deck calls `build_ceo_brief`, `build_action_story`, `factor_value` and traps, optionally adding audit verdict and change analysis. It always has title and About slides, conditionally adds selected available sections, then exports PowerPoint with editable text, tables and supported charts (`src/tools/report_pack.py`; `app_pages/report_pack.py`).
 
 ### E. Likely questions and answers
 
@@ -153,7 +153,7 @@ The board deck calls `build_ceo_brief`, `build_action_story`, `factor_value` and
 - **“Does a suggested prompt have a prepared answer?”** No. It queues a question into the same generation route as typed input (`agent.py:123-126,218-240`).
 - **“Can I use it without credentials?”** The Azure client requires `GW_AZURE_OPENAI_KEY`; missing/provider failure shows a nontechnical unavailable message, not a generated answer (`src/agent.py:724-754`; `agent.py:254-262`).
 - **“Does the Based on expander prove every word?”** No. It shows supplied evidence sections and screens some unsupported numbers/phrases; qualitative checks are bounded (`agent_context.py:527-609`).
-- **“Is the board deck PowerPoint?”** The UI offers a PDF. PowerPoint conversion exists internally but is not a current button (`app_pages/report_pack.py:85-90`; `src/tools/report_pack.py:163-266,348-359`).
+- **“Is the board deck PowerPoint?”** Yes. The download button exports a `.pptx` with editable text, tables and supported charts (`app_pages/report_pack.py`; `src/tools/report_pack.py`).
 - **“Can users send or download sensitive data?”** HR/CEO can see raw preview on Trust and export the full team watchlist and PDF. Organizational policy for those outputs is outside the code path audited here (`data_quality.py:224-229`; `teams.py:200-206`).
 
 ## Closing statement

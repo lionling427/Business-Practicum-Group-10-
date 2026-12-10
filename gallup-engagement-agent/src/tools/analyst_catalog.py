@@ -16,7 +16,7 @@ from src.tools.dashboard import heatmap_projection, kpi_tiles, latest_responses,
 from src.tools.financial import Assumptions, current_costs, department_costs, engagement_value
 from src.tools.insights import ITEM_LABELS, MIN_TEAM_SIZE, PRIORITY_SHARE, Q12_ITEMS, WORKDAYS_PER_YEAR, analysis_frame, dollar_impact, manager_brief, team_scorecard
 from src.tools.longitudinal import INDEX, explain_team_change, item_change, survey_waves, team_change
-from src.tools.manager_basis import manager_coaching_brief
+from src.tools.manager_basis import team_goal_brief
 from src.tools.prediction import employee_risk_by_group, forecast_engagement, team_risk
 from src.tools.priorities import factor_value, factor_value_range
 from src.tools.recommendations import productivity_levers, team_plans
@@ -61,6 +61,11 @@ MEASURES = {
     "unplanned_absence": ("days per six months", "absence", "Outcomes"),
     "performance_rating": ("rating points", "performance", "Outcomes"),
 }
+MEASURE_COLUMNS = {
+    "voluntary_turnover": "left_voluntarily_12m",
+    "unplanned_absence": "unplanned_absence_days_6m",
+    "performance_rating": "performance_rating",
+}
 OPERATIONS = {
     "metrics": "Reportable survey and observed outcome measures by wave and authorized group",
     "overview_tiles": "Current Executive summary headline tiles and prior-wave comparisons",
@@ -86,6 +91,54 @@ OPERATIONS = {
     "methodology": "Documented app rule for engagement, Priority, forecasting or financial estimates",
     "section": "Existing verified Overview, Trends, Teams, Predictions, Recommendations, Trust or Financials summary",
 }
+
+# Discoverable page results are references to existing calculation owners, not
+# a second set of calculations. The catalog still checks every request at use.
+PAGE_RESULTS = (
+    ("Overview", "Headline tiles", "overview_tiles", {}),
+    ("Overview", "Company, department or team scorecard", "overview_scorecard", {}),
+    ("Overview", "Reportable Q12 and engagement measures", "metrics", {}),
+    ("Overview", "Survey history", "series", {"measure": "q12_average", "group_by": "wave"}),
+    ("Strategy", "Where to start", "rank_teams", {"basis": "strategy"}),
+    ("Strategy", "Tested outcome findings", "findings", {}),
+    ("Strategy", "Verified performance levers", "recommendation_levers", {}),
+    ("Financial Impact", "Department costs", "financial_receipt", {"measure": "department_costs"}),
+    ("Financial Impact", "Cost and modeled value receipt", "financial_receipt", {}),
+    ("Financial Impact", "Factor value and uncertainty", "financial_scenario", {}),
+    ("Financial Impact", "What-if scenario", "scenario", {}),
+    ("Team drill-down", "Watchlist", "rank_teams", {"basis": "watchlist"}),
+    ("Team drill-down", "Q12 heatmap", "rank_teams", {"basis": "heatmap"}),
+    ("Team drill-down", "Priority teams", "rank_teams", {"basis": "priority"}),
+    ("Team drill-down", "Selected team flags and comparisons", "team_evidence", {}),
+    ("Team drill-down", "Teams that moved", "change", {}),
+    ("Team drill-down", "Strengths profile", "strengths", {}),
+    ("Team drill-down", "Strengths pilot comparison", "strengths_pilot", {}),
+    ("Recommendations", "Performance opportunities", "rank_teams", {"basis": "productivity"}),
+    ("Predictions & Risk", "Group risk", "group_risk", {}),
+    ("Predictions & Risk", "Next-wave forecast", "forecast", {}),
+    ("Predictions & Risk", "Wave comparison", "change", {}),
+    ("Trust", "Upload data quality", "data_health", {}),
+    ("Trust", "Statistical audit", "audit_summary", {}),
+    ("Trust", "Analytical checks", "analytical_traps", {}),
+    ("Trust", "Calculation methods", "methodology", {}),
+    ("Act", "Reportable Q12 items", "q12_items", {}),
+    ("Act", "Manager Coach practice basis", "coach_basis", {}),
+)
+
+_INDIVIDUAL_KEYS = frozenset({"employee_id", "person_id", "respondent_id",
+                              "employee_record", "raw_response"})
+
+
+def _reject_individual_records(value):
+    """Fail closed if an owner accidentally sends employee-level fields to AI."""
+    if isinstance(value, dict):
+        if any(str(key).casefold() in _INDIVIDUAL_KEYS for key in value):
+            raise EvidenceUnavailable("Individual records are outside Ask AI access.")
+        for item in value.values():
+            _reject_individual_records(item)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_individual_records(item)
 
 
 def _jsonable(value: Any) -> Any:
@@ -141,10 +194,46 @@ def _result(ctx, operation, args, *, measure, unit, wave=None, n=None, rows=None
               "binding": binding, "verdict": verdict(availability, ranking_basis=ranking_basis,
                                                       rule_id=definition.rule_id),
               "claim_ids": [f"{definition.rule_id}:{availability}"]}
-    if len(json.dumps(result, default=str)) > 9000:
-        raise EvidenceUnavailable("That result is too large for one answer; request fewer rows or a narrower scope.")
+    initial_row_count = len(result["rows"])
+    _reject_individual_records(result["rows"])
+    _reject_individual_records(result["values"])
+    if "total_rows" in result["values"]:
+        result["pagination"] = {"offset": max(0, int(args.get("offset", 0))),
+                                "total_rows": result["values"]["total_rows"],
+                                "returned_rows": len(result["rows"]), "next_offset": None}
+    while True:
+        if "pagination" in result:
+            page = result["pagination"]
+            page["returned_rows"] = len(result["rows"])
+            following = page["offset"] + page["returned_rows"]
+            page["next_offset"] = following if following < page["total_rows"] else None
+        if len(json.dumps(result, default=str)) <= 9000 or not result["rows"]:
+            break
+        if "pagination" not in result:
+            raise EvidenceUnavailable("This result needs a narrower scope or fewer fields.")
+        result["rows"].pop()
+    if len(json.dumps(result, default=str)) > 9000 or (initial_row_count and not result["rows"]):
+        raise EvidenceUnavailable("This result needs a narrower scope or fewer fields.")
     result["result_id"] = result_id(binding, operation, args, result)
     return result
+
+
+def _manager_reportable_rows(data, measure=None):
+    """Use only independently reportable team/wave cells in an all-teams view."""
+    if data.empty or "team_id" not in data:
+        return data.iloc[0:0]
+    columns = ["team_id", "wave"] if "wave" in data else ["team_id"]
+    counts = data.groupby(columns, dropna=True)["team_id"].transform("size")
+    allowed = counts.ge(MIN_TEAM_SIZE)
+    outcome = MEASURE_COLUMNS.get(measure)
+    if outcome:
+        if outcome not in data:
+            return data.iloc[0:0]
+        observed = pd.to_numeric(data[outcome], errors="coerce").notna()
+        observed_counts = observed.groupby([data[column] for column in columns],
+                                           dropna=True).transform("sum")
+        allowed &= observed_counts.ge(MIN_TEAM_SIZE)
+    return data.loc[allowed]
 
 
 def _wave_frame(ctx, wave=None):
@@ -163,7 +252,12 @@ def _wave_frame(ctx, wave=None):
     return data.loc[data["wave"].eq(chosen)], chosen
 
 
-def _group(ctx, data, scope, identifier):
+def _group(ctx, data, scope, identifier, measure=None):
+    if scope == "authorized_teams" and ctx.role == MANAGER and not ctx.selected_team:
+        group = _manager_reportable_rows(data, measure)
+        if len(group) < MIN_TEAM_SIZE:
+            raise EvidenceUnavailable(f"Each Manager team and wave needs {MIN_TEAM_SIZE} respondents.")
+        return group
     if scope == "company":
         if ctx.role == MANAGER:
             raise EvidenceUnavailable("Company results are outside this conversation's scope.")
@@ -231,10 +325,29 @@ def available_catalog(ctx):
         operations["methodology"] = "Engagement and forecast methods available to this Manager scope"
         operations["q12_items"] = "Reportable Q12 scores in authorized teams, ranked by score or authorized-scope gap"
         operations["series"] = "Reportable measures for authorized teams and waves; no company comparison"
-    return {"operations": operations, "unavailable_operations": unavailable_operations,
+    visible = []
+    for page, title, name, args in PAGE_RESULTS:
+        if name not in operations or (ctx.role == MANAGER and page not in {
+                "Overview", "Act", "Predictions & Risk", "Trust"}):
+            continue
+        if page == "Act" and ctx.role != MANAGER:
+            page = "Overview" if name == "q12_items" else "Team drill-down"
+        if page == "Predictions & Risk" and ctx.role == MANAGER:
+            page = "Predictions"
+        arguments = dict(args)
+        if ctx.role == MANAGER and not ctx.selected_team and name in {"metrics", "q12_items"}:
+            arguments["scope"] = "authorized_teams"
+        if name in {"team_evidence", "coach_basis"} and ctx.selected_team:
+            arguments["team_id"] = ctx.selected_team
+        visible.append({"page": page, "result": title, "operation": name,
+                        "arguments": arguments,
+                        "requires": ["team_id"] if name in {"team_evidence", "coach_basis"}
+                        and not ctx.selected_team else []})
+    return {"operations": operations, "page_results": visible,
+            "unavailable_operations": unavailable_operations,
             "measures": measures,
             "waves": [_jsonable(v) for v in ctx.df["wave"].dropna().unique()] if "wave" in columns else [],
-            "scope": ("authorized Manager team only; no company comparison" if ctx.role == MANAGER else
+            "scope": ("selected Manager team or all my reportable teams; no company comparison" if ctx.role == MANAGER else
                       "selected reportable team and company comparison" if ctx.selected_team else
                       "company, department, reportable teams"),
             "selected_team": ctx.selected_team,
@@ -254,6 +367,7 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
             raise EvidenceUnavailable("The requested data is outside this account's team scope.")
     if operation not in OPERATIONS or not isinstance(args, dict):
         raise EvidenceUnavailable("That analytical operation is unavailable.")
+    _reject_individual_records(args)
     if operation == "data_health":
         if ctx.role == MANAGER or ctx.selected_team:
             raise EvidenceUnavailable("Upload-wide data health is outside this conversation's scope.")
@@ -387,10 +501,15 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
         scope = str(args.get("scope", "team" if ctx.selected_team else "company"))
         identifier = args.get("id") or (ctx.selected_team if scope == "team" else None)
         data, wave = _wave_frame(ctx, args.get("wave"))
-        group = _group(ctx, data, scope, identifier)
+        group = _group(ctx, data, scope, identifier, measure)
         if len(group) < MIN_TEAM_SIZE:
             raise EvidenceUnavailable(f"This reporting cell needs at least {MIN_TEAM_SIZE} respondents.")
-        if scope == "company":
+        outcome = MEASURE_COLUMNS.get(measure)
+        if scope != "company" and outcome and (
+                outcome not in group or
+                pd.to_numeric(group[outcome], errors="coerce").notna().sum() < MIN_TEAM_SIZE):
+            raise EvidenceUnavailable(f"This reporting cell needs at least {MIN_TEAM_SIZE} observed outcomes.")
+        if scope in {"company", "authorized_teams"}:
             table = wave_summary(group)
             column = MEASURES[measure][1]
             value = table.iloc[-1][column] if column in table else None
@@ -437,6 +556,8 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
             data = _respondents(ctx.df)
             if ctx.selected_team:
                 data = _group(ctx, data, "team", ctx.selected_team)
+            elif ctx.role == MANAGER:
+                data = _manager_reportable_rows(data, measure)
             labels = data["wave"].dropna().unique() if "wave" in data else [None]
             groups = [(label, data.loc[data["wave"].eq(label)] if label is not None else data)
                       for label in labels]
@@ -453,7 +574,7 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                 continue
             try:
                 # Reuse the same scalar operation, including its access and quality checks.
-                scope = "company" if group_by == "wave" and not ctx.selected_team else (
+                scope = ("authorized_teams" if ctx.role == MANAGER else "company") if group_by == "wave" and not ctx.selected_team else (
                     "team" if group_by in {"team", "wave"} else "department")
                 identifier = ctx.selected_team if group_by == "wave" else label
                 result = execute(ctx, "metrics", {"measure": measure, "scope": scope,
@@ -473,20 +594,28 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                 continue
         if not rows:
             raise EvidenceUnavailable("No group has a reportable result for that measure.")
-        rows = rows[:max(1, min(int(args.get("limit", 25)), 30))]
+        total_rows = len(rows)
+        offset = max(0, min(int(args.get("offset", 0)), total_rows))
+        rows = rows[offset:offset + max(1, min(int(args.get("limit", 25)), 30))]
         return _result(ctx, operation, args, measure=measure, unit=MEASURES[measure][0],
                        wave=args.get("wave", "available waves" if group_by == "wave" else latest_wave(ctx.df)),
-                       rows=rows, rule=f"Existing {measure} calculation grouped by {group_by}",
+                       rows=rows, values={"total_rows": total_rows,
+                                          "scope": "all_my_teams" if ctx.role == MANAGER and not ctx.selected_team else
+                                                   "selected_team" if ctx.selected_team else "organization"},
+                       rule=f"Existing {measure} calculation grouped by {group_by}",
                        source=MEASURES[measure][2],
                        chart={"chart_type": "line" if group_by == "wave" else "bar",
                               "x": group_by, "y": "value",
                               "color": "scope" if compare_company else None},
                        caveat="Only groups with at least five respondents are shown; descriptive results are not causal.")
     if operation == "q12_items":
-        scope = str(args.get("scope", "team" if ctx.selected_team else "company"))
-        if scope not in {"team", "company"}:
+        scope = str(args.get("scope", "team" if ctx.selected_team else
+                             "authorized_teams" if ctx.role == MANAGER else "company"))
+        if scope not in {"team", "company", "authorized_teams"}:
             raise EvidenceUnavailable("Q12 item comparisons support teams or company.")
         data, wave = _wave_frame(ctx, args.get("wave"))
+        if ctx.role == MANAGER:
+            data = _manager_reportable_rows(data)
         group = _group(ctx, data, scope, args.get("id") or ctx.selected_team)
         items = [i for i in Q12_ITEMS if i in data]
         company_items = item_results(data)["table"].set_index("item")
@@ -554,13 +683,17 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
         team = str(args.get("team_id") or ctx.selected_team or "").upper()
         data, focus_wave = _wave_frame(ctx, latest_wave(ctx.df))
         _group(ctx, data, "team", team)
-        brief = (manager_coaching_brief(ctx.df, team, ctx.analysis)
-                 if ctx.role == MANAGER else
-                 manager_brief(ctx.df, team, ctx.analysis))
+        brief = team_goal_brief(ctx.df, team, ctx.analysis,
+                               manager_scope=ctx.role == MANAGER,
+                               goal=args.get("goal"))
         return _result(ctx, operation, args, measure="suggested practices", unit="proposal",
                        wave=focus_wave, n=brief.get("focus_respondents", brief["employees"]),
                        values={"focus": brief["focus"], "actions": brief["actions"],
-                               "questions": brief["questions"], "goal": args.get("goal"),
+                               "questions": brief["questions"], "goal": brief["planning_goal"],
+                               "goal_source": brief["goal_source"],
+                               "practice_provenance": brief["practice_provenance"],
+                               "planning_limit": brief["planning_limit"],
+                               "focus_basis": brief.get("focus_basis", "existing team scorecard focus"),
                                 "focus_survey_wave": focus_wave,
                                 "focus_respondents": brief.get("focus_respondents", brief["employees"]),
                                 "outcomes_wave": brief.get("outcomes_wave"),
@@ -827,6 +960,7 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
             raise EvidenceUnavailable("Cross-team ranking is outside this conversation's scope.")
         basis = str(args.get("basis", "strategy"))
         limit = max(1, min(int(args.get("limit", 25 if basis == "heatmap" else 3)), 25))
+        offset = max(0, int(args.get("offset", 0)))
         model_data = analysis_frame(ctx.df)
         observed = [field for field in ("left_voluntarily_12m", "unplanned_absence_days_6m")
                     if field in model_data and
@@ -932,6 +1066,13 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                                decision_cap=MAX_START_TEAMS if basis == "strategy" else None,
                                display_limit=limit, evidence_type="decision rule")
             raise EvidenceUnavailable("No reportable teams are available for this ranking.")
+        if offset >= len(table):
+            return _result(ctx, operation, args, measure="team ranking", unit="ordered teams",
+                           wave=model_wave(ctx.df), rows=[],
+                           values={"total_rows": len(table), "total_matches": len(table)},
+                           rule=rule, source=source, ranking_basis=basis,
+                           display_limit=limit,
+                           caveat="This page is past the end of the available results.")
         card = team_scorecard(ctx.df, ctx.analysis)
         card = card.set_index("team_id") if not card.empty else card
         rows = []
@@ -939,7 +1080,8 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
             items = [item for item in Q12_ITEMS if item in table]
             columns = ["team_id", "urgency", "q12_average", "priority", *items]
             return _result(ctx, operation, args, measure="team heatmap", unit="Q12 points",
-                           wave=model_wave(ctx.df), rows=table[columns].head(limit),
+                           wave=model_wave(ctx.df), rows=table[columns].iloc[offset:offset + limit],
+                           values={"total_rows": len(table)},
                            rule=rule, source=source, ranking_basis=projection["ranking_basis"],
                            display_limit=limit,
                            missing={"suppressed_item_cells": projection["suppressed_item_cells"]}
@@ -953,11 +1095,12 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
                         "evidence", "source") if name in table]
             return _result(ctx, operation, args, measure="Recommendations team opportunities",
                            unit="estimated rating points", wave=latest_wave(ctx.df),
-                           rows=table[columns].head(limit), rule=rule, source=source,
+                           rows=table[columns].iloc[offset:offset + limit],
+                           values={"total_rows": len(table)}, rule=rule, source=source,
                            ranking_basis="estimated_performance_gain", display_limit=limit,
                            caveat="Estimated gains from observed associations, not guaranteed improvements.",
                            evidence_type="modeled opportunity")
-        for _, row in table.head(limit).iterrows():
+        for _, row in table.iloc[offset:offset + limit].iterrows():
             team = str(row["team_id"])
             if team not in card.index:
                 continue
@@ -977,7 +1120,8 @@ def execute(ctx: AnalystContext, operation: str, args: dict) -> dict:
             raise EvidenceUnavailable("No ranked team has a reportable scorecard result in this wave.")
         return _result(ctx, operation, args, measure="team ranking", unit="ordered teams",
                        wave=model_wave(ctx.df), rows=rows,
-                       values={"total_matches": len(table)}, rule=rule, source=source,
+                       values={"total_matches": len(table), "total_rows": len(table)},
+                       rule=rule, source=source,
                        ranking_basis=basis, display_limit=limit,
                        decision_cap=(MAX_START_TEAMS if basis == "strategy" else
                                      max(5, int(round(len(card) * PRIORITY_SHARE)))

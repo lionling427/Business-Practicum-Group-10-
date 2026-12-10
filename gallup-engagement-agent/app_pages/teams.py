@@ -14,9 +14,9 @@ from src.tools.insights import (
     MIN_TEAM_SIZE,
     analysis_frame,
     brief_markdown,
-    manager_brief,
     team_scorecard,
 )
+from src.tools.manager_basis import team_goal_brief
 from src.tools.manager_coach import coach_brief
 from src.tools.team_evidence import selected_team_evidence
 from src.tools.team_followups import DEPARTMENT_QUERY_KEY, TEAM_QUERY_KEY, UPLOAD_QUERY_KEY, WAVE_QUERY_KEY
@@ -215,7 +215,7 @@ with watch_tab:
 
         st.download_button(
             "Download watchlist (CSV)",
-            data=watchlist.to_csv(index=False).encode(),
+            data=lambda: watchlist.to_csv(index=False).encode(),
             file_name="team_watchlist.csv",
             mime="text/csv",
             icon=":material/download:",
@@ -283,7 +283,8 @@ with heat_tab:
 if selected_team is None:
     st.stop()
 
-brief = manager_brief(df, selected_team, analysis=analysis, risk_results=risk_results)
+brief = team_goal_brief(df, selected_team, analysis=analysis,
+                       risk_results=risk_results)
 
 with st.container(border=True):
 

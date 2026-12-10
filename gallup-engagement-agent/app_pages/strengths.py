@@ -73,7 +73,7 @@ with st.container(border=True):
                             "top1": ["Achiever", "Woo"], "top2": ["Learner", "Empathy"],
                             "top3": ["Relator", "Strategic"], "top4": ["Focus", "Activator"],
                             "top5": ["Input", "Harmony"], "coached": [1, 0]})
-    st.download_button("Download the file format (CSV)", example.to_csv(index=False).encode(),
+    st.download_button("Download the file format (CSV)", lambda: example.to_csv(index=False).encode(),
                        "strengths_format.csv", "text/csv", icon=":material/download:")
 
 if table is None:

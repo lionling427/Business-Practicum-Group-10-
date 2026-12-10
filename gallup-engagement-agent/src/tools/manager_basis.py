@@ -116,3 +116,21 @@ def manager_coaching_brief(df, team_id, analysis=None):
     brief["actions"] = ACTION_LIBRARY[item]["actions"]
     brief["questions"] = ACTION_LIBRARY[item]["questions"]
     return brief
+
+
+def team_goal_brief(df, team_id, analysis=None, *, manager_scope=False,
+                    goal=None, risk_results=None):
+    """One Coach-owned practice direction for a team, scope and stated goal.
+
+    Existing focus calculations remain authoritative. The requested goal is
+    context for drafting, never evidence that the practice will achieve it.
+    """
+    brief = (manager_coaching_brief(df, team_id, analysis=analysis)
+             if manager_scope else
+             manager_brief(df, team_id, analysis=analysis,
+                           risk_results=risk_results))
+    return {**brief,
+            "planning_goal": str(goal or "improving team engagement")[:120],
+            "goal_source": "user" if goal else "default Coach discussion focus",
+            "practice_provenance": "project-curated ACTION_LIBRARY",
+            "planning_limit": "A discussion starting point, not a proven intervention; confirm with the team."}

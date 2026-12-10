@@ -53,7 +53,7 @@ from src.tools.view_handoff import (
     VIEW_QUERY_KEY, VIEW_STATE_KEY, accept_view_link, current_view_handoff,
 )
 from src.tools.analyst_runtime import run_turn
-from src.tools.analyst_artifacts import ArtifactError, edit_deck, preview_and_pdf, refresh_manifest, workspace
+from src.tools.analyst_artifacts import ArtifactError, deck_pptx, deck_previews, edit_deck, refresh_manifest, workspace
 from src.tools.financial import Assumptions
 from src.tools.insights import analysis_frame
 from src.ui import page_header, require_data, run_statistical_analysis
@@ -406,14 +406,21 @@ if workspace(dialogue)["active_deck"]:
         deck = workspace(dialogue)["decks"].get(workspace(dialogue)["active_deck"])
         if deck:
             st.write(f"**{deck['name']}** · {len(deck['slides'])} content slides")
+            for slide in deck["slides"]:
+                artifact = workspace(dialogue)["artifacts"].get(slide["artifact_id"])
+                if artifact and artifact["kind"] == "plan":
+                    st.caption(f"{slide['title']} — Draft — requires user confirmation")
             if deck.get("audience") or deck.get("purpose"):
                 st.caption(" · ".join(x for x in (deck.get("audience"), deck.get("purpose")) if x))
             try:
-                previews, pdf = preview_and_pdf(dialogue, ctx=current_ctx)
+                previews = deck_previews(dialogue, ctx=current_ctx)
                 for preview in previews:
                     st.image(preview, width="stretch")
-                st.download_button("Download custom deck (PDF)", pdf,
-                                   file_name="engagai_custom_deck.pdf", mime="application/pdf")
+                st.download_button(
+                    "Download custom deck (PowerPoint)",
+                    lambda: deck_pptx(dialogue, ctx=current_ctx),
+                    file_name="engagai_custom_deck.pptx",
+                    mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
             except ArtifactError as exc:
                 st.caption(str(exc))
             fresh_artifacts = [a for a in workspace(dialogue)["artifacts"].values()
@@ -476,6 +483,8 @@ if user_question:
             "role": "assistant", "content": reply["answer"], "mode": reply["mode"],
             "result_ids": list(dict.fromkeys(r["result_id"] for r in reply["results"])),
             "artifact_ids": list(dict.fromkeys(reply["artifacts"])),
+            "artifact_versions": {ident: workspace(dialogue)["artifacts"][ident]["version_id"]
+                                  for ident in reply["artifacts"]},
         })
         st.rerun()
 
